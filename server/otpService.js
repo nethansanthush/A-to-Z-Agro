@@ -94,14 +94,20 @@ export async function requestPhoneOtp({ rawPhone, purpose }) {
     console.info(`[OTP:${purpose}] Phone=${phone} Code=${code} (SMS_PROVIDER=${config.smsProvider})`);
   }
 
+  const isDevTestingMode =
+    !dispatchResult.delivered &&
+    config.smsProvider === 'disabled' &&
+    config.allowDevOtpPreview;
+
   return {
     ok: true,
     phone,
     expiresInMinutes: OTP_TTL_MINUTES,
     smsProviderConfigured: dispatchResult.delivered,
     provider: dispatchResult.provider,
-    // Strictly never exposed in production or when real SMS provider is active
-    ...(config.allowDevOtpPreview && !dispatchResult.delivered ? { devOtpPreview: code } : {}),
+    devTestingMode: isDevTestingMode,
+    // Strictly never exposed when a live SMS provider is active or preview is disabled
+    ...(isDevTestingMode ? { devOtpPreview: code } : {}),
   };
 }
 

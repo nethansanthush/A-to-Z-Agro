@@ -710,6 +710,83 @@ test('13. Non-destructive approved product edit requests, quantity_unit, & GET /
   assert.ok(dashAfter.notifications.some((n) => n.type === 'product_edit_approved'));
 });
 
+test('14. Registration OTP returns devOtpPreview in testing mode and hides it when disabled or SMS provider configured', async () => {
+  // 1) SMS_PROVIDER=disabled & preview enabled -> returns 6-digit devOtpPreview and verifies normally
+  const regPhone = '0775551234';
+  const reqRes = await fetch(`${baseUrl}/api/otp/request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone: regPhone, purpose: 'registration' }),
+  });
+  assert.equal(reqRes.status, 200);
+  const reqBody = await reqRes.json();
+  assert.equal(reqBody.smsProviderConfigured, false);
+  assert.equal(reqBody.devTestingMode, true);
+  assert.equal(reqBody.expiresInMinutes, 10);
+  assert.match(String(reqBody.devOtpPreview), /^\d{6}$/);
+
+  const verRes = await fetch(`${baseUrl}/api/otp/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone: regPhone, purpose: 'registration', code: reqBody.devOtpPreview }),
+  });
+  assert.equal(verRes.status, 200);
+  const verBody = await verRes.json();
+  assert.equal(verBody.ok, true);
+  assert.ok(verBody.verificationToken);
+
+  // 2) Explicitly disabling ALLOW_DEV_OTP_PREVIEW omits devOtpPreview
+  const prevAllow = config.allowDevOtpPreview;
+  try {
+    config.allowDevOtpPreview = false;
+    const hiddenRes = await fetch(`${baseUrl}/api/otp/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0775551235', purpose: 'registration' }),
+    });
+    assert.equal(hiddenRes.status, 200);
+    const hiddenBody = await hiddenRes.json();
+    assert.equal(hiddenBody.smsProviderConfigured, false);
+    assert.equal(hiddenBody.devTestingMode, false);
+    assert.equal(hiddenBody.devOtpPreview, undefined);
+  } finally {
+    config.allowDevOtpPreview = prevAllow;
+  }
+
+  // 3) Live SMS provider configured automatically disables devOtpPreview
+  const prevProvider = config.smsProvider;
+  const prevNotify = { ...config.notifyLk };
+  const origFetch = globalThis.fetch;
+  try {
+    config.smsProvider = 'notify_lk';
+    config.notifyLk.userId = 'test-user';
+    config.notifyLk.apiKey = 'test-key';
+    globalThis.fetch = async (url, opts) => {
+      if (String(url).startsWith('https://app.notify.lk/')) {
+        return new Response(JSON.stringify({ status: 'success' }), { status: 200 });
+      }
+      return origFetch(url, opts);
+    };
+
+    const liveRes = await origFetch(`${baseUrl}/api/otp/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '0775551236', purpose: 'registration' }),
+    });
+    assert.equal(liveRes.status, 200);
+    const liveBody = await liveRes.json();
+    assert.equal(liveBody.smsProviderConfigured, true);
+    assert.equal(liveBody.provider, 'notify_lk');
+    assert.equal(liveBody.devTestingMode, false);
+    assert.equal(liveBody.devOtpPreview, undefined);
+  } finally {
+    globalThis.fetch = origFetch;
+    config.smsProvider = prevProvider;
+    config.notifyLk.userId = prevNotify.userId;
+    config.notifyLk.apiKey = prevNotify.apiKey;
+  }
+});
+
 test.after(() => {
   server.close();
   try {

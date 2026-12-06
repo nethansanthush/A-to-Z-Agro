@@ -47,7 +47,11 @@ export const config = {
   sqliteDbPath: path.resolve(ROOT_DIR, process.env.SQLITE_DB_PATH || './server/data/atozagro.db'),
   uploadsDir: path.join(ROOT_DIR, 'server', 'uploads'),
   smsProvider: (process.env.SMS_PROVIDER || 'disabled').toLowerCase(),
-  allowDevOtpPreview: !isProd && process.env.ALLOW_DEV_OTP_PREVIEW !== 'false',
+  // Show Development / Testing OTP on screen only when SMS_PROVIDER is disabled unless explicitly turned off.
+  // Automatically disabled whenever a live SMS_PROVIDER (notify_lk / twilio) is configured.
+  allowDevOtpPreview:
+    (process.env.SMS_PROVIDER || 'disabled').toLowerCase() === 'disabled' &&
+    process.env.ALLOW_DEV_OTP_PREVIEW !== 'false',
   notifyLk: {
     userId: process.env.NOTIFY_LK_USER_ID || '',
     apiKey: process.env.NOTIFY_LK_API_KEY || '',
