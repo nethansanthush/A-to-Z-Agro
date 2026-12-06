@@ -34,6 +34,9 @@ if (isProd && !process.env.SESSION_SECRET) {
   throw new Error('SESSION_SECRET environment variable is required in production.');
 }
 
+const smsProvider = (process.env.SMS_PROVIDER || '').trim().toLowerCase() || 'disabled';
+const allowDevOtpPreviewEnv = (process.env.ALLOW_DEV_OTP_PREVIEW || '').trim().toLowerCase();
+
 export const config = {
   port: Number(process.env.PORT || 4000),
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -46,12 +49,10 @@ export const config = {
   adminInitialPassword: process.env.ADMIN_INITIAL_PASSWORD || '',
   sqliteDbPath: path.resolve(ROOT_DIR, process.env.SQLITE_DB_PATH || './server/data/atozagro.db'),
   uploadsDir: path.join(ROOT_DIR, 'server', 'uploads'),
-  smsProvider: (process.env.SMS_PROVIDER || 'disabled').toLowerCase(),
+  smsProvider,
   // Show Development / Testing OTP on screen only when SMS_PROVIDER is disabled unless explicitly turned off.
   // Automatically disabled whenever a live SMS_PROVIDER (notify_lk / twilio) is configured.
-  allowDevOtpPreview:
-    (process.env.SMS_PROVIDER || 'disabled').toLowerCase() === 'disabled' &&
-    process.env.ALLOW_DEV_OTP_PREVIEW !== 'false',
+  allowDevOtpPreview: smsProvider === 'disabled' && allowDevOtpPreviewEnv !== 'false',
   notifyLk: {
     userId: process.env.NOTIFY_LK_USER_ID || '',
     apiKey: process.env.NOTIFY_LK_API_KEY || '',

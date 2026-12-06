@@ -711,11 +711,11 @@ test('13. Non-destructive approved product edit requests, quantity_unit, & GET /
 });
 
 test('14. Registration OTP returns devOtpPreview in testing mode and hides it when disabled or SMS provider configured', async () => {
-  // 1) SMS_PROVIDER=disabled & preview enabled -> returns 6-digit devOtpPreview and verifies normally
+  // 1) SMS_PROVIDER=disabled & preview enabled (including behind reverse-proxy X-Forwarded-For) -> returns 6-digit devOtpPreview and verifies normally
   const regPhone = '0775551234';
   const reqRes = await fetch(`${baseUrl}/api/otp/request`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.10' },
     body: JSON.stringify({ phone: regPhone, purpose: 'registration' }),
   });
   assert.equal(reqRes.status, 200);

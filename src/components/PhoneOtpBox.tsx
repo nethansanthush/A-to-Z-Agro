@@ -29,8 +29,6 @@ export function PhoneOtpBox({
 
   async function handleRequestOtp() {
     setError('');
-    setInfo('');
-    setDevPreview('');
     setLoading(true);
     try {
       const res = await apiRequest<{
@@ -48,6 +46,8 @@ export function PhoneOtpBox({
       const ttl = res.expiresInMinutes || 10;
       setExpiresInMinutes(ttl);
       setStep('sent');
+      setInfo('');
+      setDevPreview('');
 
       if (res.smsProviderConfigured) {
         setInfo(`A 6-digit verification code has been sent via SMS to ${res.phone}. Valid for ${ttl} minutes.`);

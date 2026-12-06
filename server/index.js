@@ -20,6 +20,8 @@ export function createApp() {
   seedDatabase();
 
   const app = express();
+  // Trust Render / reverse-proxy X-Forwarded-For headers for accurate rate-limiting & secure cookies
+  app.set('trust proxy', 1);
 
   app.use(
     helmet({
