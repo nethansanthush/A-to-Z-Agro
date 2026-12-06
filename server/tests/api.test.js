@@ -613,6 +613,103 @@ test('12. Farmer Reviews & Ratings: pending isolation, order linking, security, 
   assert.equal(afterDeleteProfile.avg_rating, 5);
 });
 
+test('13. Non-destructive approved product edit requests, quantity_unit, & GET /api/products/:id privacy', async () => {
+  // Public GET /api/products/:id returns approved product with quantity_unit & farmer info
+  const pubDetailRes = await fetch(`${baseUrl}/api/products/${farmerAProductId}`);
+  assert.equal(pubDetailRes.status, 200);
+  const pubDetail = await pubDetailRes.json();
+  assert.equal(pubDetail.name, 'Bandarawela Baby Carrots');
+  assert.equal(pubDetail.price, 650);
+  assert.equal(pubDetail.quantity_unit, 'kg');
+
+  // Pending seeded product must NOT be publicly accessible via GET /api/products/:id
+  const pendingSeededRes = await fetch(`${baseUrl}/api/products/prod-galle-vermicompost`);
+  assert.equal(pendingSeededRes.status, 404);
+
+  // Farmer A submits an edit to their APPROVED product -> creates pending edit request, keeps live product unchanged
+  const editFd = new FormData();
+  editFd.append('name', 'Bandarawela Grade-A Baby Carrots');
+  editFd.append('category_slug', 'vegetables');
+  editFd.append('description', 'Updated premium grade-A baby carrots.');
+  editFd.append('price', '720');
+  editFd.append('unit', 'kg');
+  editFd.append('available_quantity', '180');
+  editFd.append('quantity_unit', 'kg');
+  editFd.append('cultivation_type', 'organic');
+
+  const editRes = await fetch(`${baseUrl}/api/producer/products/${farmerAProductId}`, {
+    method: 'PUT',
+    headers: { Cookie: farmerACookie },
+    body: editFd,
+  });
+  assert.equal(editRes.status, 200);
+  const editBody = await editRes.json();
+  assert.equal(editBody.editPending, true);
+  assert.ok(editBody.editRequestId);
+
+  // Live public product MUST still show the previously approved values while edit is pending!
+  const liveWhilePending = await (await fetch(`${baseUrl}/api/products/${farmerAProductId}`)).json();
+  assert.equal(liveWhilePending.name, 'Bandarawela Baby Carrots');
+  assert.equal(liveWhilePending.price, 650);
+
+  // Security: Farmer B cannot review product edit requests (403)
+  const crossReview = await fetch(`${baseUrl}/api/admin/product-edit-requests/${editBody.editRequestId}/review`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Cookie: farmerBCookie },
+    body: JSON.stringify({ decision: 'approved' }),
+  });
+  assert.equal(crossReview.status, 403);
+
+  // Admin rejects first edit request -> live product remains unchanged
+  const rejectEdit = await fetch(`${baseUrl}/api/admin/product-edit-requests/${editBody.editRequestId}/review`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({ decision: 'rejected', reviewNote: 'Please clarify packaging.' }),
+  });
+  assert.equal(rejectEdit.status, 200);
+
+  const liveAfterReject = await (await fetch(`${baseUrl}/api/products/${farmerAProductId}`)).json();
+  assert.equal(liveAfterReject.name, 'Bandarawela Baby Carrots');
+  assert.equal(liveAfterReject.price, 650);
+
+  // Farmer A submits a second edit request and Admin approves -> live product updates cleanly
+  const editFd2 = new FormData();
+  editFd2.append('name', 'Bandarawela Grade-A Baby Carrots');
+  editFd2.append('category_slug', 'vegetables');
+  editFd2.append('description', 'Updated premium grade-A baby carrots in 5kg crates.');
+  editFd2.append('price', '720');
+  editFd2.append('unit', 'kg');
+  editFd2.append('available_quantity', '36');
+  editFd2.append('quantity_unit', 'crates');
+  editFd2.append('cultivation_type', 'organic');
+
+  const editRes2 = await fetch(`${baseUrl}/api/producer/products/${farmerAProductId}`, {
+    method: 'PUT',
+    headers: { Cookie: farmerACookie },
+    body: editFd2,
+  });
+  assert.equal(editRes2.status, 200);
+  const { editRequestId: editReqId2 } = await editRes2.json();
+
+  const approveEdit = await fetch(`${baseUrl}/api/admin/product-edit-requests/${editReqId2}/review`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({ decision: 'approved' }),
+  });
+  assert.equal(approveEdit.status, 200);
+
+  const liveAfterApprove = await (await fetch(`${baseUrl}/api/products/${farmerAProductId}`)).json();
+  assert.equal(liveAfterApprove.name, 'Bandarawela Grade-A Baby Carrots');
+  assert.equal(liveAfterApprove.price, 720);
+  assert.equal(liveAfterApprove.quantity_unit, 'crates');
+
+  const dashAfter = await (
+    await fetch(`${baseUrl}/api/producer/dashboard`, { headers: { Cookie: farmerACookie } })
+  ).json();
+  assert.ok(dashAfter.notifications.some((n) => n.type === 'product_edit_rejected'));
+  assert.ok(dashAfter.notifications.some((n) => n.type === 'product_edit_approved'));
+});
+
 test.after(() => {
   server.close();
   try {

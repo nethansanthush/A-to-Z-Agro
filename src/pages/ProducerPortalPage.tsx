@@ -29,19 +29,13 @@ import type {
   NotificationItem,
   OrderItem,
   OrderStatus,
+  ProductEditRequestItem,
   ProductItem,
   Profile,
 } from '../types';
 
-const PRODUCT_STATUS_LABELS: Record<string, { label: string; style: string }> = {
-  pending: { label: 'Pending Approval', style: 'bg-amber-100 text-amber-900 border border-amber-200' },
-  approved: { label: 'Approved (Live)', style: 'bg-emerald-100 text-emerald-900 border border-emerald-200' },
-  rejected: { label: 'Rejected', style: 'bg-red-100 text-red-800 border border-red-200' },
-  hidden: { label: 'Hidden', style: 'bg-gray-200 text-gray-800 border border-gray-300' },
-};
-
 export function ProducerPortalPage() {
-  const { user, lang, categories, refreshAuth, logout } = useApp();
+  const { user, lang, t, categories, refreshAuth, logout } = useApp();
   const [loginMode, setLoginMode] = useState<'otp' | 'password'>('otp');
   const [phone, setPhone] = useState('');
   const [otpToken, setOtpToken] = useState('');
@@ -52,6 +46,7 @@ export function ProducerPortalPage() {
   const [dashboard, setDashboard] = useState<{
     profiles: Profile[];
     products: ProductItem[];
+    productEditRequests?: ProductEditRequestItem[];
     orders: OrderItem[];
     messages: MessageItem[];
     editRequests: EditRequestItem[];
@@ -60,6 +55,7 @@ export function ProducerPortalPage() {
   const [loadingDash, setLoadingDash] = useState(false);
 
   // My Products Add/Edit modal state
+  const [productStatusFilter, setProductStatusFilter] = useState('');
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
   const [productForm, setProductForm] = useState({
@@ -70,6 +66,7 @@ export function ProducerPortalPage() {
     price: '',
     unit: 'kg',
     available_quantity: '',
+    quantity_unit: 'kg',
     cultivation_type: 'organic' as CultivationType,
     contact_order_info: '',
   });
@@ -150,6 +147,7 @@ export function ProducerPortalPage() {
       price: '',
       unit: 'kg',
       available_quantity: '',
+      quantity_unit: 'kg',
       cultivation_type: 'organic',
       contact_order_info: '',
     });
@@ -169,6 +167,7 @@ export function ProducerPortalPage() {
       price: String(product.price),
       unit: product.unit,
       available_quantity: product.available_quantity,
+      quantity_unit: product.quantity_unit || product.unit,
       cultivation_type: product.cultivation_type,
       contact_order_info: product.contact_order_info,
     });
@@ -212,6 +211,7 @@ export function ProducerPortalPage() {
       fd.append('price', productForm.price);
       fd.append('unit', productForm.unit);
       fd.append('available_quantity', productForm.available_quantity);
+      fd.append('quantity_unit', productForm.quantity_unit || productForm.unit);
       fd.append('cultivation_type', productForm.cultivation_type);
       fd.append('contact_order_info', productForm.contact_order_info);
       if (editingProduct) {
@@ -447,100 +447,136 @@ export function ProducerPortalPage() {
               <div>
                 <h2 className="text-xl font-bold text-[#0f2e1d] flex items-center gap-2">
                   <Package className="w-5 h-5 text-[#c6a34f]" />
-                  <span>My Products ({dashboard.products.length})</span>
+                  <span>
+                    {t.myProducts.title} ({dashboard.products.length})
+                  </span>
                 </h2>
-                <p className="text-xs text-[#55695c] mt-0.5">
-                  Add and manage your own products. New or updated products require administrator approval before appearing on the public Products & Categories page.
-                </p>
+                <p className="text-xs text-[#55695c] mt-0.5">{t.myProducts.subtitle}</p>
               </div>
-              <button
-                type="button"
-                disabled={!hasApprovedProfile}
-                onClick={openAddProductModal}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#143d27] hover:bg-[#0d2a1a] disabled:opacity-45 text-white text-sm font-semibold shadow-xs transition"
-              >
-                <Plus className="w-4 h-4 text-[#c6a34f]" />
-                <span>Add Product</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {dashboard.products.length > 0 && (
+                  <select
+                    value={productStatusFilter}
+                    onChange={(e) => setProductStatusFilter(e.target.value)}
+                    aria-label="Filter products by status"
+                    className="rounded-xl border border-[#cfdcd0] px-3 py-2 text-xs font-medium bg-white"
+                  >
+                    <option value="">{t.directory.allOption}</option>
+                    <option value="pending">{t.myProducts.statuses.pending}</option>
+                    <option value="approved">{t.myProducts.statuses.approved}</option>
+                    <option value="rejected">{t.myProducts.statuses.rejected}</option>
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={!hasApprovedProfile}
+                  onClick={openAddProductModal}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#143d27] hover:bg-[#0d2a1a] disabled:opacity-45 text-white text-sm font-semibold shadow-xs transition"
+                >
+                  <Plus className="w-4 h-4 text-[#c6a34f]" />
+                  <span>{t.myProducts.addBtn}</span>
+                </button>
+              </div>
             </div>
 
             {!hasApprovedProfile && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>
-                  Your farmer or business profile must be approved by an administrator before you can add products.
-                </span>
+                <span>{t.myProducts.approvalRequiredNote}</span>
               </div>
             )}
 
-            {dashboard.products.length === 0 ? (
+            {dashboard.products.filter((p) => !productStatusFilter || p.status === productStatusFilter).length === 0 ? (
               <div className="rounded-xl bg-[#f7faf7] border border-[#e3eae3] p-8 text-center text-sm text-[#55695c]">
-                You haven&apos;t added any products yet. Click <strong>Add Product</strong> to showcase your produce.
+                {t.myProducts.emptyState}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {dashboard.products.map((prod) => {
-                  const statusMeta = PRODUCT_STATUS_LABELS[prod.status] || PRODUCT_STATUS_LABELS.pending;
-                  const thumb = prod.images?.[0]?.image_url || '/assets/samples/highland-vegetables.svg';
-                  return (
-                    <div
-                      key={prod.id}
-                      className="rounded-2xl border border-[#dce6dc] p-4 flex flex-col sm:flex-row gap-4 justify-between"
-                    >
-                      <div className="flex gap-3.5 min-w-0">
-                        <img
-                          src={thumb}
-                          alt={prod.name}
-                          className="w-20 h-20 rounded-xl object-cover border border-[#e3eae3] shrink-0 bg-[#10291b]"
-                        />
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${statusMeta.style}`}>
-                              {statusMeta.label}
-                            </span>
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-[#eef4ef] text-[#143d27]">
-                              <Leaf className="w-2.5 h-2.5 text-[#c6a34f]" />
-                              {prod.cultivation_type}
-                            </span>
-                          </div>
-                          <h3 className="font-bold text-[#0f2e1d] text-base truncate">{prod.name}</h3>
-                          <p className="text-xs text-[#55695c]">
-                            {lang === 'si' ? prod.category_name_si : prod.category_name_en} •{' '}
-                            <strong className="text-[#143d27]">
-                              LKR {prod.price.toLocaleString()} / {prod.unit}
-                            </strong>{' '}
-                            • Qty: {prod.available_quantity}
-                          </p>
-                          <p className="text-xs text-[#43564b] line-clamp-2">{prod.description}</p>
-                          {prod.status === 'rejected' && prod.rejection_reason && (
-                            <p className="text-xs text-red-700 bg-red-50 rounded-lg px-2.5 py-1.5 mt-1">
-                              <strong>Admin Note:</strong> {prod.rejection_reason}
+                {dashboard.products
+                  .filter((p) => !productStatusFilter || p.status === productStatusFilter)
+                  .map((prod) => {
+                    const statusStyle =
+                      prod.status === 'approved'
+                        ? 'bg-emerald-100 text-emerald-900 border border-emerald-200'
+                        : prod.status === 'pending'
+                        ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                        : prod.status === 'rejected'
+                        ? 'bg-red-100 text-red-800 border border-red-200'
+                        : 'bg-gray-200 text-gray-800 border border-gray-300';
+                    const statusLabel =
+                      t.myProducts.statuses[prod.status as keyof typeof t.myProducts.statuses] || prod.status;
+                    const categoryLabel =
+                      lang === 'si'
+                        ? prod.category_name_si
+                        : lang === 'ta'
+                        ? prod.category_name_ta || prod.category_name_en
+                        : prod.category_name_en;
+                    const thumb = prod.images?.[0]?.image_url || '/assets/samples/highland-vegetables.svg';
+                    return (
+                      <div
+                        key={prod.id}
+                        className="rounded-2xl border border-[#dce6dc] p-4 flex flex-col sm:flex-row gap-4 justify-between"
+                      >
+                        <div className="flex gap-3.5 min-w-0">
+                          <img
+                            src={thumb}
+                            alt={prod.name}
+                            className="w-20 h-20 rounded-xl object-cover border border-[#e3eae3] shrink-0 bg-[#10291b]"
+                          />
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${statusStyle}`}>
+                                {statusLabel}
+                              </span>
+                              {prod.has_pending_edit && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-[#fcfaf3] text-[#8a6d28] border border-[#c6a34f]">
+                                  {t.myProducts.editPendingBadge}
+                                </span>
+                              )}
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase bg-[#eef4ef] text-[#143d27]">
+                                <Leaf className="w-2.5 h-2.5 text-[#c6a34f]" />
+                                {t.myProducts.cultivation[prod.cultivation_type]}
+                              </span>
+                            </div>
+                            <h3 className="font-bold text-[#0f2e1d] text-base truncate">{prod.name}</h3>
+                            <p className="text-xs text-[#55695c]">
+                              {categoryLabel} •{' '}
+                              <strong className="text-[#143d27]">
+                                LKR {prod.price.toLocaleString()} / {prod.unit}
+                              </strong>{' '}
+                              • {t.myProducts.availableLabel}: {prod.available_quantity}{' '}
+                              {prod.quantity_unit || prod.unit}
                             </p>
-                          )}
+                            <p className="text-xs text-[#43564b] line-clamp-2">{prod.description}</p>
+                            {prod.status === 'rejected' && prod.rejection_reason && (
+                              <p className="text-xs text-red-700 bg-red-50 rounded-lg px-2.5 py-1.5 mt-1">
+                                <strong>Admin Note:</strong> {prod.rejection_reason}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex sm:flex-col gap-2 shrink-0 justify-end sm:justify-start">
+                          <button
+                            type="button"
+                            onClick={() => openEditProductModal(prod)}
+                            className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl border border-[#cfdcd0] hover:bg-[#eef4ef] text-xs font-semibold text-[#143d27]"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>{t.myProducts.editBtn}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(prod)}
+                            className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl border border-red-200 hover:bg-red-50 text-xs font-semibold text-red-700"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{t.myProducts.deleteBtn}</span>
+                          </button>
                         </div>
                       </div>
-
-                      <div className="flex sm:flex-col gap-2 shrink-0 justify-end sm:justify-start">
-                        <button
-                          type="button"
-                          onClick={() => openEditProductModal(prod)}
-                          className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl border border-[#cfdcd0] hover:bg-[#eef4ef] text-xs font-semibold text-[#143d27]"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(prod)}
-                          className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl border border-red-200 hover:bg-red-50 text-xs font-semibold text-red-700"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
               </div>
             )}
           </section>
@@ -724,12 +760,12 @@ export function ProducerPortalPage() {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-bold text-[#0f2e1d]">
-                  {editingProduct ? 'Edit Product' : 'Add New Product'}
+                  {editingProduct ? t.myProducts.formEditTitle : t.myProducts.formAddTitle}
                 </h3>
                 <p className="text-xs text-[#55695c]">
-                  {editingProduct
-                    ? 'Saving updates sets the product to Pending Approval until reviewed by an administrator.'
-                    : 'New products are saved with Pending Approval status and appear publicly after administrator review.'}
+                  {editingProduct?.status === 'approved'
+                    ? t.myProducts.formEditApprovedHint
+                    : t.myProducts.formPendingHint}
                 </p>
               </div>
               <button
@@ -763,7 +799,9 @@ export function ProducerPortalPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#2d3e34] mb-1">Product Name *</label>
+                  <label className="block text-xs font-semibold text-[#2d3e34] mb-1">
+                    {t.myProducts.productName}
+                  </label>
                   <input
                     required
                     value={productForm.name}
@@ -773,7 +811,9 @@ export function ProducerPortalPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#2d3e34] mb-1">Category *</label>
+                  <label className="block text-xs font-semibold text-[#2d3e34] mb-1">
+                    {t.myProducts.category}
+                  </label>
                   <select
                     required
                     value={productForm.category_slug}
@@ -782,16 +822,18 @@ export function ProducerPortalPage() {
                   >
                     {categories.map((c) => (
                       <option key={c.slug} value={c.slug}>
-                        {lang === 'si' ? c.name_si : c.name_en}
+                        {lang === 'si' ? c.name_si : lang === 'ta' ? c.name_ta || c.name_en : c.name_en}
                       </option>
                     ))}
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#2d3e34] mb-1">Price (LKR) *</label>
+                  <label className="block text-xs font-semibold text-[#2d3e34] mb-1">
+                    {t.myProducts.price}
+                  </label>
                   <input
                     required
                     type="number"
@@ -804,16 +846,18 @@ export function ProducerPortalPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#2d3e34] mb-1">Unit *</label>
+                  <label className="block text-xs font-semibold text-[#2d3e34] mb-1">
+                    {t.myProducts.priceUnit}
+                  </label>
                   <input
                     required
-                    list="unit-suggestions"
+                    list="price-unit-suggestions"
                     value={productForm.unit}
                     onChange={(e) => setProductForm({ ...productForm, unit: e.target.value })}
-                    placeholder="kg, 250g pack, liter"
+                    placeholder="kg, 250g pack"
                     className="w-full rounded-xl border border-[#cfdcd0] px-3.5 py-2 text-sm"
                   />
-                  <datalist id="unit-suggestions">
+                  <datalist id="price-unit-suggestions">
                     <option value="kg" />
                     <option value="500g pack" />
                     <option value="250g pack" />
@@ -825,7 +869,9 @@ export function ProducerPortalPage() {
                   </datalist>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#2d3e34] mb-1">Available Quantity *</label>
+                  <label className="block text-xs font-semibold text-[#2d3e34] mb-1">
+                    {t.myProducts.availableQuantity}
+                  </label>
                   <input
                     required
                     value={productForm.available_quantity}
@@ -834,38 +880,56 @@ export function ProducerPortalPage() {
                     className="w-full rounded-xl border border-[#cfdcd0] px-3.5 py-2 text-sm"
                   />
                 </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#2d3e34] mb-1">
+                    {t.myProducts.quantityUnit}
+                  </label>
+                  <input
+                    required
+                    list="qty-unit-suggestions"
+                    value={productForm.quantity_unit}
+                    onChange={(e) => setProductForm({ ...productForm, quantity_unit: e.target.value })}
+                    placeholder="kg, packs, bags"
+                    className="w-full rounded-xl border border-[#cfdcd0] px-3.5 py-2 text-sm"
+                  />
+                  <datalist id="qty-unit-suggestions">
+                    <option value="kg" />
+                    <option value="packs" />
+                    <option value="bags" />
+                    <option value="liters" />
+                    <option value="bunches" />
+                    <option value="units" />
+                    <option value="boxes" />
+                  </datalist>
+                </div>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-[#2d3e34] mb-1">
-                  Organic / Natural Status *
+                  {t.myProducts.cultivationStatus}
                 </label>
                 <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { value: 'organic', label: 'Organic' },
-                    { value: 'natural', label: 'Natural' },
-                    { value: 'conventional', label: 'Standard' },
-                  ].map((opt) => (
+                  {(['organic', 'natural', 'conventional'] as CultivationType[]).map((opt) => (
                     <button
-                      key={opt.value}
+                      key={opt}
                       type="button"
-                      onClick={() =>
-                        setProductForm({ ...productForm, cultivation_type: opt.value as CultivationType })
-                      }
+                      onClick={() => setProductForm({ ...productForm, cultivation_type: opt })}
                       className={`py-2 px-3 rounded-xl text-xs font-semibold border transition ${
-                        productForm.cultivation_type === opt.value
+                        productForm.cultivation_type === opt
                           ? 'bg-[#143d27] text-white border-[#c6a34f]'
                           : 'bg-white text-[#2d3e34] border-[#cfdcd0] hover:bg-[#eef4ef]'
                       }`}
                     >
-                      {opt.label}
+                      {t.myProducts.cultivation[opt]}
                     </button>
                   ))}
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#2d3e34] mb-1">Description *</label>
+                <label className="block text-xs font-semibold text-[#2d3e34] mb-1">
+                  {t.myProducts.description}
+                </label>
                 <textarea
                   required
                   rows={3}
@@ -878,7 +942,7 @@ export function ProducerPortalPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-[#2d3e34] mb-1">
-                  Optional Contact / Order Information
+                  {t.myProducts.contactOrderInfo}
                 </label>
                 <input
                   value={productForm.contact_order_info}
@@ -891,7 +955,7 @@ export function ProducerPortalPage() {
               {/* Product Images (up to 3) */}
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-[#2d3e34]">
-                  Product Images (Up to 3 • JPG, PNG, WebP • Max 5 MB each)
+                  {t.myProducts.imagesLabel}
                 </label>
 
                 {retainedImages.length > 0 && (
@@ -917,7 +981,7 @@ export function ProducerPortalPage() {
                     <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-dashed border-[#8ea894] bg-[#f7faf7] hover:bg-[#eef4ef] text-xs font-semibold text-[#143d27] cursor-pointer">
                       <Upload className="w-4 h-4 text-[#c6a34f]" />
                       <span>
-                        Upload Image ({retainedImages.length + newProductPhotos.length}/3)
+                        {t.myProducts.uploadBtn} ({retainedImages.length + newProductPhotos.length}/3)
                       </span>
                       <input
                         type="file"
@@ -959,7 +1023,7 @@ export function ProducerPortalPage() {
                   onClick={() => setProductModalOpen(false)}
                   className="px-4 py-2 rounded-xl border border-[#cfdcd0] text-sm font-medium"
                 >
-                  Cancel
+                  {t.common.cancel}
                 </button>
                 <button
                   type="submit"
@@ -967,10 +1031,10 @@ export function ProducerPortalPage() {
                   className="px-5 py-2 rounded-xl bg-[#143d27] hover:bg-[#0d2a1a] disabled:opacity-50 text-white text-sm font-semibold"
                 >
                   {productSaving
-                    ? 'Saving...'
+                    ? t.myProducts.saving
                     : editingProduct
-                    ? 'Update Product'
-                    : 'Submit Product for Approval'}
+                    ? t.myProducts.submitUpdate
+                    : t.myProducts.submitCreate}
                 </button>
               </div>
             </form>

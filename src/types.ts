@@ -19,17 +19,20 @@ export interface ProductItem {
   category_slug: string;
   category_name_en: string;
   category_name_si: string;
+  category_name_ta?: string;
   name: string;
   description: string;
   price: number;
   currency: string;
   unit: string;
   available_quantity: string;
+  quantity_unit: string;
   cultivation_type: CultivationType;
   contact_order_info: string;
   status: ProductStatus;
   rejection_reason: string;
   reviewed_at: string | null;
+  has_pending_edit?: boolean;
   created_at: string;
   updated_at: string;
   images: ProductImage[];
@@ -77,6 +80,7 @@ export interface Profile {
   category_slug: string;
   category_name_en: string;
   category_name_si: string;
+  category_name_ta?: string;
   is_agri_tourism: boolean;
   agri_tourism_services: string;
   village: string;
@@ -109,11 +113,28 @@ export interface Category {
   slug: string;
   name_en: string;
   name_si: string;
+  name_ta?: string;
   description_en: string;
   description_si: string;
+  description_ta?: string;
   icon: string;
   sort_order: number;
   is_active: number | boolean;
+}
+
+export interface ProductEditRequestItem {
+  id: string;
+  product_id: string;
+  profile_id: string;
+  requested_changes: Record<string, unknown>;
+  previous_snapshot: Record<string, unknown>;
+  status: 'pending' | 'approved' | 'rejected';
+  review_note: string;
+  created_at: string;
+  reviewed_at: string | null;
+  current_product_name?: string;
+  profile_name?: string;
+  profile_business_name?: string;
 }
 
 export interface Announcement {
@@ -228,6 +249,7 @@ export interface AdminOverview {
   totalOrganizations: number;
   pendingRegistrations: number;
   pendingProducts: number;
+  pendingProductEditRequests?: number;
   approvedProducts: number;
   pendingEditRequests: number;
   newComments: number;

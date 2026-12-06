@@ -16,7 +16,7 @@ import {
   sanitizeExternalLink,
 } from '../security.js';
 import { hydrateProfiles, hydrateSingleProfile } from '../helpers/profileHelpers.js';
-import { hydrateProducts } from '../helpers/productHelpers.js';
+import { hydrateProducts, hydrateSingleProduct } from '../helpers/productHelpers.js';
 import { uploadProfilePhotos, validateUploadedImages, cleanupFiles } from '../middleware/upload.js';
 import { consumeVerificationToken } from '../otpService.js';
 import { SRI_LANKA_DISTRICTS, DIVISIONAL_SECRETARIATS_BY_DISTRICT } from '../data/sriLankaLocations.js';
@@ -725,6 +725,24 @@ router.get('/products', (req, res) => {
   res.json(hydrateProducts(rows));
 });
 
+// Single Public Product Detail (strictly approved product of approved profile, unless admin or owning producer)
+router.get('/products/:id', (req, res) => {
+  const product = hydrateSingleProduct(req.params.id);
+  if (!product) {
+    return res.status(404).json({ error: 'Product not found.' });
+  }
+
+  const profileRow = queryOne(`SELECT user_id, status FROM profiles WHERE id = ?`, [product.profile_id]);
+  const isAdmin = req.user?.role === 'admin';
+  const isOwner = req.user && profileRow?.user_id && req.user.id === profileRow.user_id;
+
+  if ((product.status !== 'approved' || profileRow?.status !== 'approved') && !isAdmin && !isOwner) {
+    return res.status(404).json({ error: 'Product is not publicly available.' });
+  }
+
+  res.json(product);
+});
+
 // Global Search across profiles, products, categories, and announcements
 router.get('/search', (req, res) => {
   const q = cleanText(req.query.q || '', 120).toLowerCase();
@@ -758,8 +776,8 @@ router.get('/search', (req, res) => {
 
   const categories = queryAll(
     `SELECT * FROM categories
-     WHERE is_active = 1 AND (lower(name_en) LIKE ? OR lower(name_si) LIKE ? OR lower(description_en) LIKE ?)`,
-    [like, like, like]
+     WHERE is_active = 1 AND (lower(name_en) LIKE ? OR lower(name_si) LIKE ? OR lower(name_ta) LIKE ? OR lower(description_en) LIKE ?)`,
+    [like, like, like, like]
   );
 
   const announcements = queryAll(

@@ -7,6 +7,7 @@ import { AboutPage } from './pages/AboutPage';
 import { DirectoryPage } from './pages/DirectoryPage';
 import { AgriTourismPage } from './pages/AgriTourismPage';
 import { ProductsCategoriesPage } from './pages/ProductsCategoriesPage';
+import { ProductDetailPage } from './pages/ProductDetailPage';
 import { ProfileDetailPage } from './pages/ProfileDetailPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { AnnouncementsPage } from './pages/AnnouncementsPage';
@@ -31,6 +32,7 @@ export default function App() {
               <Route path="/directory" element={<DirectoryPage />} />
               <Route path="/agri-tourism" element={<AgriTourismPage />} />
               <Route path="/products" element={<ProductsCategoriesPage />} />
+              <Route path="/products/:id" element={<ProductDetailPage />} />
               <Route path="/profiles/:id" element={<ProfileDetailPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/announcements" element={<AnnouncementsPage />} />

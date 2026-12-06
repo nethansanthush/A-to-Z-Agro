@@ -24,7 +24,7 @@ export function hydrateProfiles(rows) {
     ids
   );
 
-  const categories = queryAll(`SELECT slug, name_en, name_si FROM categories`);
+  const categories = queryAll(`SELECT slug, name_en, name_si, name_ta FROM categories`);
   const catMap = Object.fromEntries(categories.map((c) => [c.slug, c]));
 
   const imageMap = new Map();
@@ -47,6 +47,7 @@ export function hydrateProfiles(rows) {
       category_slug: row.category_slug,
       category_name_en: cat?.name_en || row.category_slug || '',
       category_name_si: cat?.name_si || row.category_slug || '',
+      category_name_ta: cat?.name_ta || cat?.name_en || row.category_slug || '',
       is_agri_tourism: Boolean(row.is_agri_tourism),
       agri_tourism_services: row.agri_tourism_services,
       village: row.village,

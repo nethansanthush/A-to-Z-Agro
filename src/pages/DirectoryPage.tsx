@@ -103,7 +103,7 @@ export function DirectoryPage() {
               <option value="">{t.directory.allOption}</option>
               {categories.map((c) => (
                 <option key={c.slug} value={c.slug}>
-                  {lang === 'si' ? c.name_si : c.name_en}
+                  {lang === 'si' ? c.name_si : lang === 'ta' ? c.name_ta || c.name_en : c.name_en}
                 </option>
               ))}
             </select>

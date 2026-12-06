@@ -8,8 +8,10 @@ export const DEFAULT_CATEGORIES = [
     slug: 'vegetables',
     name_en: 'Vegetables',
     name_si: 'එළවළු',
+    name_ta: 'காய்கறிகள்',
     description_en: 'Fresh highland & lowland vegetables directly from Sri Lankan farms.',
     description_si: 'ශ්‍රී ලංකාවේ ගොවිපළවලින් සෘජුවම ලැබෙන නැවුම් උඩරට හා පහතරට එළවළු.',
+    description_ta: 'இலங்கைப் பண்ணைகளிலிருந்து நேரடியாகப் பெறப்படும் புதிய காய்கறிகள்.',
     icon: 'carrot',
     sort_order: 1,
   },
@@ -17,8 +19,10 @@ export const DEFAULT_CATEGORIES = [
     slug: 'fruits',
     name_en: 'Fruits',
     name_si: 'පළතුරු',
+    name_ta: 'பழங்கள்',
     description_en: 'Tropical fruits, mangoes, pineapples, papayas, avocados, and berries.',
     description_si: 'නැවුම් නිවර්තන පළතුරු, අඹ, අන්නාසි, පැපොල් සහ අලිගැටපේර.',
+    description_ta: 'புதிய வெப்பமண்டல பழங்கள், மாம்பழம், அன்னாசி, பப்பாளி மற்றும் அவகேடோ.',
     icon: 'apple',
     sort_order: 2,
   },
@@ -26,8 +30,10 @@ export const DEFAULT_CATEGORIES = [
     slug: 'flowers',
     name_en: 'Flowers',
     name_si: 'මල් වර්ග',
+    name_ta: 'மலர்கள்',
     description_en: 'Cut flowers, anthuriums, orchids, roses, and floral farm supplies.',
     description_si: 'ඇන්තූරියම්, ඕකිඩ්, රෝස සහ මල් වගා නිෂ්පාදන.',
+    description_ta: 'ஆந்தூரியம், ஆர்க்கிட், ரோஜா மற்றும் மலர் வளர்ப்புப் பொருட்கள்.',
     icon: 'flower',
     sort_order: 3,
   },
@@ -35,8 +41,10 @@ export const DEFAULT_CATEGORIES = [
     slug: 'ornamental-plants',
     name_en: 'Ornamental Plants',
     name_si: 'විසිතුරු පැළ',
+    name_ta: 'அலங்காரச் செடிகள்',
     description_en: 'Indoor foliage, bonsai, garden saplings, and landscaping nurseries.',
     description_si: 'ගෘහස්ථ හා උද්‍යාන අලංකරණ පැළ සහ තවාන් නිෂ්පාදන.',
+    description_ta: 'உள்ளக மற்றும் தோட்ட அலங்காரச் செடிகள் மற்றும் நாற்றங்கால் பொருட்கள்.',
     icon: 'trees',
     sort_order: 4,
   },
@@ -44,8 +52,10 @@ export const DEFAULT_CATEGORIES = [
     slug: 'spices',
     name_en: 'Spices',
     name_si: 'කුළුබඩු',
+    name_ta: 'மசாலாப் பொருட்கள்',
     description_en: 'Authentic Ceylon cinnamon, black pepper, cardamom, cloves, and nutmeg.',
     description_si: 'පිරිසිදු ලංකා කුරුඳු, ගම්මිරිස්, කරදමුංගු සහ කරාබුනැටි.',
+    description_ta: 'தூய இலங்கை இலவங்கப்பட்டை, மிளகு, ஏலக்காய், கிராம்பு மற்றும் ஜாதிக்காய்.',
     icon: 'flame',
     sort_order: 5,
   },
@@ -53,8 +63,10 @@ export const DEFAULT_CATEGORIES = [
     slug: 'tea',
     name_en: 'Tea',
     name_si: 'තේ',
+    name_ta: 'தேயிலை',
     description_en: 'Single-origin Ceylon highland, mid-grown, and artisanal specialty teas.',
     description_si: 'උසස් තත්ත්වයේ ලංකා තේ සහ විශේෂිත තේ නිෂ්පාදන.',
+    description_ta: 'உயர் தர இலங்கை தேயிலை மற்றும் சிறப்பு தேயிலை வகைகள்.',
     icon: 'leaf',
     sort_order: 6,
   },
@@ -62,8 +74,10 @@ export const DEFAULT_CATEGORIES = [
     slug: 'coffee',
     name_en: 'Coffee',
     name_si: 'කෝපි',
+    name_ta: 'காபி',
     description_en: 'Shade-grown Sri Lankan Arabica and Robusta estate coffee beans.',
     description_si: 'ශ්‍රී ලංකාවේ වගා කළ උසස් තත්ත්වයේ කෝපි බීජ සහ කුඩු.',
+    description_ta: 'இலங்கையில் வளர்க்கப்பட்ட உயர்தர அரபிகா மற்றும் ரோபஸ்டா காபி விதைகள்.',
     icon: 'coffee',
     sort_order: 7,
   },
@@ -71,8 +85,10 @@ export const DEFAULT_CATEGORIES = [
     slug: 'organic-products',
     name_en: 'Organic Products',
     name_si: 'කාබනික නිෂ්පාදන',
+    name_ta: 'இயற்கை / கரிமப் பொருட்கள்',
     description_en: 'Certified organic produce, compost, bio-fertilizers, and heirloom grains.',
     description_si: 'රසායනික ද්‍රව්‍යවලින් තොර කාබනික ආහාර, කොම්පෝස්ට් සහ පාරම්පරික ධාන්‍ය.',
+    description_ta: 'ரசாயனமற்ற இயற்கை உணவுகள், மண்புழு உரம் மற்றும் பாரம்பரிய தானியங்கள்.',
     icon: 'sprout',
     sort_order: 8,
   },
@@ -80,8 +96,10 @@ export const DEFAULT_CATEGORIES = [
     slug: 'agricultural-services',
     name_en: 'Agricultural Services',
     name_si: 'කෘෂිකාර්මික සේවා',
+    name_ta: 'வேளாண் சேவைகள்',
     description_en: 'Soil testing, greenhouse engineering, drone spraying, irrigation & machinery.',
     description_si: 'පාංශු පරීක්ෂාව, හරිතාගාර ඉදිකිරීම, ජල සම්පාදන පද්ධති සහ කෘෂි උපදේශන.',
+    description_ta: 'மண் பரிசோதனை, பசுமை இல்லம், நீர்ப்பாசன அமைப்பு மற்றும் வேளாண் ஆலோசனை.',
     icon: 'tractor',
     sort_order: 9,
   },
@@ -89,8 +107,10 @@ export const DEFAULT_CATEGORIES = [
     slug: 'agri-tourism',
     name_en: 'Agri Tourism',
     name_si: 'කෘෂි සංචාරක සේවා',
+    name_ta: 'வேளாண் சுற்றுலா',
     description_en: 'Farm stays, educational tours, harvesting experiences, and eco-lodges.',
     description_si: 'ගොවිපළ සංචාර, කෘෂි අධ්‍යාපනික අත්දැකීම් සහ පරිසර හිතකාමී නවාතැන්.',
+    description_ta: 'பண்ணைச் சுற்றுலா, வேளாண் கல்வி அனுபவங்கள் மற்றும் இயற்கை தங்குமிடங்கள்.',
     icon: 'mountain',
     sort_order: 10,
   },
@@ -98,8 +118,10 @@ export const DEFAULT_CATEGORIES = [
     slug: 'other-agriculture-businesses',
     name_en: 'Other Agriculture Businesses',
     name_si: 'වෙනත් කෘෂි ව්‍යාපාර',
+    name_ta: 'பிற வேளாண் வணிகங்கள்',
     description_en: 'Seeds, dairy, beekeeping, value-added agro-processing, and export cooperatives.',
     description_si: 'බීජ, මී පැණි, කිරි නිෂ්පාදන, අගය එකතු කළ කෘෂි නිෂ්පාදන සහ සමුපකාර.',
+    description_ta: 'விதைகள், தேன், பால் பொருட்கள், மதிப்பு கூட்டப்பட்ட வேளாண் வணிகங்கள்.',
     icon: 'store',
     sort_order: 11,
   },
@@ -127,24 +149,32 @@ export function seedDatabase() {
     );
   }
 
-  // 2. Ensure Categories exist
+  // 2. Ensure Categories exist (and backfill Tamil names on existing categories)
   for (const cat of DEFAULT_CATEGORIES) {
-    const exists = queryOne(`SELECT id FROM categories WHERE slug = ?`, [cat.slug]);
+    const exists = queryOne(`SELECT id, name_ta FROM categories WHERE slug = ?`, [cat.slug]);
     if (!exists) {
       execute(
-        `INSERT INTO categories (id, slug, name_en, name_si, description_en, description_si, icon, sort_order, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+        `INSERT INTO categories (id, slug, name_en, name_si, name_ta, description_en, description_si, description_ta, icon, sort_order, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
         [
           crypto.randomUUID(),
           cat.slug,
           cat.name_en,
           cat.name_si,
+          cat.name_ta,
           cat.description_en,
           cat.description_si,
+          cat.description_ta,
           cat.icon,
           cat.sort_order,
         ]
       );
+    } else if (!exists.name_ta) {
+      execute(`UPDATE categories SET name_ta = ?, description_ta = ? WHERE id = ?`, [
+        cat.name_ta,
+        cat.description_ta,
+        exists.id,
+      ]);
     }
   }
 
@@ -469,6 +499,7 @@ export function seedDatabase() {
         price: 420,
         unit: 'kg',
         available_quantity: '250',
+        quantity_unit: 'kg',
         cultivation_type: 'organic',
         contact_order_info: 'Wholesale & retail orders available daily. Morning harvest dispatch.',
         status: 'approved',
@@ -483,6 +514,7 @@ export function seedDatabase() {
         price: 4800,
         unit: 'kg',
         available_quantity: '80',
+        quantity_unit: 'kg',
         cultivation_type: 'natural',
         contact_order_info: 'Vacuum-sealed 250g, 500g, and 1kg export-grade packs available.',
         status: 'approved',
@@ -497,6 +529,7 @@ export function seedDatabase() {
         price: 3600,
         unit: '250g pack',
         available_quantity: '60',
+        quantity_unit: 'packs',
         cultivation_type: 'natural',
         contact_order_info: 'Available for local delivery & specialty tea cafes.',
         status: 'approved',
@@ -511,6 +544,7 @@ export function seedDatabase() {
         price: 2450,
         unit: '500g pack',
         available_quantity: '45',
+        quantity_unit: 'packs',
         cultivation_type: 'organic',
         contact_order_info: 'Whole bean or espresso/filter grind on request.',
         status: 'approved',
@@ -525,6 +559,7 @@ export function seedDatabase() {
         price: 950,
         unit: '25kg bag',
         available_quantity: '120',
+        quantity_unit: 'bags',
         cultivation_type: 'organic',
         contact_order_info: 'Bulk lorry delivery across Southern & Western provinces.',
         status: 'pending',
@@ -538,8 +573,8 @@ export function seedDatabase() {
       execute(
         `INSERT OR IGNORE INTO products (
           id, profile_id, category_slug, name, description, price, currency, unit,
-          available_quantity, cultivation_type, contact_order_info, status
-        ) VALUES (?, ?, ?, ?, ?, ?, 'LKR', ?, ?, ?, ?, ?)`,
+          available_quantity, quantity_unit, cultivation_type, contact_order_info, status
+        ) VALUES (?, ?, ?, ?, ?, ?, 'LKR', ?, ?, ?, ?, ?, ?)`,
         [
           pr.id,
           pr.profile_id,
@@ -549,6 +584,7 @@ export function seedDatabase() {
           pr.price,
           pr.unit,
           pr.available_quantity,
+          pr.quantity_unit,
           pr.cultivation_type,
           pr.contact_order_info,
           pr.status,

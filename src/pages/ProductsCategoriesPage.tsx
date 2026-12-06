@@ -94,7 +94,9 @@ export function ProductsCategoriesPage() {
             }`}
           >
             <Sprout className="w-3.5 h-3.5 text-[#c6a34f]" />
-            <span>{lang === 'si' ? cat.name_si : cat.name_en}</span>
+            <span>
+              {lang === 'si' ? cat.name_si : lang === 'ta' ? cat.name_ta || cat.name_en : cat.name_en}
+            </span>
           </button>
         ))}
       </div>

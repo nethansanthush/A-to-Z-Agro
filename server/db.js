@@ -56,8 +56,10 @@ export function initSchema() {
       slug TEXT UNIQUE NOT NULL,
       name_en TEXT NOT NULL,
       name_si TEXT NOT NULL,
+      name_ta TEXT NOT NULL DEFAULT '',
       description_en TEXT NOT NULL DEFAULT '',
       description_si TEXT NOT NULL DEFAULT '',
+      description_ta TEXT NOT NULL DEFAULT '',
       icon TEXT NOT NULL DEFAULT 'sprout',
       sort_order INTEGER NOT NULL DEFAULT 0,
       is_active INTEGER NOT NULL DEFAULT 1,
@@ -237,6 +239,7 @@ export function initSchema() {
       currency TEXT NOT NULL DEFAULT 'LKR',
       unit TEXT NOT NULL,
       available_quantity TEXT NOT NULL,
+      quantity_unit TEXT NOT NULL DEFAULT '',
       cultivation_type TEXT NOT NULL DEFAULT 'natural' CHECK (cultivation_type IN ('organic', 'natural', 'conventional')),
       contact_order_info TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'hidden')),
@@ -258,7 +261,35 @@ export function initSchema() {
       sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS product_edit_requests (
+      id TEXT PRIMARY KEY,
+      product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      requested_changes TEXT NOT NULL,
+      previous_snapshot TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+      review_note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      reviewed_at TEXT,
+      reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_product_edit_requests_status ON product_edit_requests(status, product_id);
   `);
+
+  // Safe non-destructive column migrations for existing SQLite databases
+  const catCols = db.prepare(`PRAGMA table_info(categories)`).all().map((c) => c.name);
+  if (!catCols.includes('name_ta')) {
+    db.exec(`ALTER TABLE categories ADD COLUMN name_ta TEXT NOT NULL DEFAULT '';`);
+  }
+  if (!catCols.includes('description_ta')) {
+    db.exec(`ALTER TABLE categories ADD COLUMN description_ta TEXT NOT NULL DEFAULT '';`);
+  }
+  const prodCols = db.prepare(`PRAGMA table_info(products)`).all().map((c) => c.name);
+  if (!prodCols.includes('quantity_unit')) {
+    db.exec(`ALTER TABLE products ADD COLUMN quantity_unit TEXT NOT NULL DEFAULT '';`);
+  }
 
   // Safe non-destructive migration for existing comments table (preserves all existing comments)
   const commentsMeta = db

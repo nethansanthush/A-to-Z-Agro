@@ -197,6 +197,7 @@ router.get('/producer/dashboard', requireProducerOrAdmin, (req, res) => {
     return res.json({
       profiles: [],
       products: [],
+      productEditRequests: [],
       orders: [],
       messages: [],
       editRequests: [],
@@ -211,6 +212,19 @@ router.get('/producer/dashboard', requireProducerOrAdmin, (req, res) => {
     `SELECT * FROM products WHERE profile_id IN (${placeholders}) ORDER BY created_at DESC`,
     profileIds
   );
+
+  const productEditRequests = queryAll(
+    `SELECT r.*, pr.name AS current_product_name
+     FROM product_edit_requests r
+     JOIN products pr ON pr.id = r.product_id
+     WHERE r.profile_id IN (${placeholders})
+     ORDER BY r.created_at DESC`,
+    profileIds
+  ).map((r) => ({
+    ...r,
+    requested_changes: JSON.parse(r.requested_changes),
+    previous_snapshot: JSON.parse(r.previous_snapshot),
+  }));
 
   const orders = queryAll(
     `SELECT o.*, p.name AS profile_name, p.business_name AS profile_business_name
@@ -250,6 +264,7 @@ router.get('/producer/dashboard', requireProducerOrAdmin, (req, res) => {
   res.json({
     profiles,
     products: hydrateProducts(productRows),
+    productEditRequests,
     orders,
     messages,
     editRequests,
@@ -311,13 +326,14 @@ router.post('/producer/products', requireProducerOrAdmin, (req, res) => {
       const priceNum = Number(req.body?.price);
       const unit = cleanText(req.body?.unit, 40);
       const availableQuantity = cleanText(req.body?.available_quantity, 60);
+      const quantityUnit = cleanText(req.body?.quantity_unit || unit, 40);
       const cultivationType = cleanText(req.body?.cultivation_type || 'natural', 30).toLowerCase();
       const contactOrderInfo = cleanText(req.body?.contact_order_info || '', 500);
 
       if (!name || !categorySlug || !description || !unit || !availableQuantity) {
         cleanupFiles(files);
         return res.status(400).json({
-          error: 'Product name, category, description, unit, and available quantity are required.',
+          error: 'Product name, category, description, price unit, and available quantity are required.',
         });
       }
       if (!Number.isFinite(priceNum) || priceNum < 0) {
@@ -351,8 +367,8 @@ router.post('/producer/products', requireProducerOrAdmin, (req, res) => {
         execute(
           `INSERT INTO products (
             id, profile_id, category_slug, name, description, price, currency, unit,
-            available_quantity, cultivation_type, contact_order_info, status
-          ) VALUES (?, ?, ?, ?, ?, ?, 'LKR', ?, ?, ?, ?, 'pending')`,
+            available_quantity, quantity_unit, cultivation_type, contact_order_info, status
+          ) VALUES (?, ?, ?, ?, ?, ?, 'LKR', ?, ?, ?, ?, ?, 'pending')`,
           [
             productId,
             targetProfile.id,
@@ -362,6 +378,7 @@ router.post('/producer/products', requireProducerOrAdmin, (req, res) => {
             priceNum,
             unit,
             availableQuantity,
+            quantityUnit,
             cultivationType,
             contactOrderInfo,
           ]
@@ -427,6 +444,10 @@ router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
       const priceNum = req.body?.price !== undefined ? Number(req.body.price) : Number(existing.price);
       const unit = cleanText(req.body?.unit ?? existing.unit, 40);
       const availableQuantity = cleanText(req.body?.available_quantity ?? existing.available_quantity, 60);
+      const quantityUnit = cleanText(
+        req.body?.quantity_unit ?? (existing.quantity_unit || unit),
+        40
+      );
       const cultivationType = cleanText(
         req.body?.cultivation_type ?? existing.cultivation_type,
         30
@@ -464,38 +485,98 @@ router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
         return res.status(409).json({ error: 'You already have another product with this name.' });
       }
 
+      const currentImages = queryAll(
+        `SELECT image_url FROM product_images WHERE product_id = ? ORDER BY sort_order ASC`,
+        [existing.id]
+      ).map((i) => i.image_url);
+
       let retainedImages = [];
       if (req.body?.keep_images !== undefined) {
         try {
           const parsed = JSON.parse(String(req.body.keep_images));
           if (Array.isArray(parsed)) {
-            const currentUrls = new Set(
-              queryAll(`SELECT image_url FROM product_images WHERE product_id = ?`, [existing.id]).map(
-                (i) => i.image_url
-              )
-            );
-            retainedImages = parsed.filter((u) => typeof u === 'string' && currentUrls.has(u));
+            const currentSet = new Set(currentImages);
+            retainedImages = parsed.filter((u) => typeof u === 'string' && currentSet.has(u));
           }
         } catch {
           retainedImages = [];
         }
       } else {
-        retainedImages = queryAll(
-          `SELECT image_url FROM product_images WHERE product_id = ? ORDER BY sort_order ASC`,
-          [existing.id]
-        ).map((i) => i.image_url);
+        retainedImages = currentImages;
       }
 
       const combinedImages = [...retainedImages, ...validation.urls].slice(0, 3);
-      const oldImages = queryAll(`SELECT image_url FROM product_images WHERE product_id = ?`, [existing.id]).map(
-        (i) => i.image_url
-      );
 
+      // Non-destructive edit workflow for ALREADY APPROVED products:
+      // Keep the currently approved product live while the requested changes await admin approval.
+      if (existing.status === 'approved') {
+        const previousSnapshot = {
+          category_slug: existing.category_slug,
+          name: existing.name,
+          description: existing.description,
+          price: Number(existing.price),
+          unit: existing.unit,
+          available_quantity: existing.available_quantity,
+          quantity_unit: existing.quantity_unit || existing.unit,
+          cultivation_type: existing.cultivation_type,
+          contact_order_info: existing.contact_order_info,
+          images: currentImages,
+        };
+
+        const requestedChanges = {
+          category_slug: categorySlug,
+          name,
+          description,
+          price: priceNum,
+          unit,
+          available_quantity: availableQuantity,
+          quantity_unit: quantityUnit,
+          cultivation_type: cultivationType,
+          contact_order_info: contactOrderInfo,
+          images: combinedImages,
+          new_uploaded_urls: validation.urls,
+        };
+
+        const editRequestId = crypto.randomUUID();
+        withTransaction(() => {
+          execute(
+            `INSERT INTO product_edit_requests (id, product_id, profile_id, requested_changes, previous_snapshot, status)
+             VALUES (?, ?, ?, ?, ?, 'pending')`,
+            [
+              editRequestId,
+              existing.id,
+              existing.profile_id,
+              JSON.stringify(requestedChanges),
+              JSON.stringify(previousSnapshot),
+            ]
+          );
+
+          createNotification({
+            recipientRole: 'admin',
+            type: 'product_edit_request',
+            title: 'Approved Product Edit Pending Review',
+            message: `${ownerProfile.business_name || ownerProfile.name} submitted updates for "${existing.name}" awaiting approval.`,
+            relatedType: 'product_edit_request',
+            relatedId: editRequestId,
+          });
+        });
+
+        return res.json({
+          ok: true,
+          editPending: true,
+          editRequestId,
+          product: hydrateSingleProduct(existing.id),
+          message:
+            'Your product changes have been submitted for administrator approval. Your currently approved version remains live until approved.',
+        });
+      }
+
+      // Direct update for pending or rejected (non-public) products
       withTransaction(() => {
         execute(
           `UPDATE products SET
             category_slug = ?, name = ?, description = ?, price = ?, unit = ?,
-            available_quantity = ?, cultivation_type = ?, contact_order_info = ?,
+            available_quantity = ?, quantity_unit = ?, cultivation_type = ?, contact_order_info = ?,
             status = 'pending', rejection_reason = '', updated_at = datetime('now')
            WHERE id = ?`,
           [
@@ -505,6 +586,7 @@ router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
             priceNum,
             unit,
             availableQuantity,
+            quantityUnit,
             cultivationType,
             contactOrderInfo,
             existing.id,
@@ -529,7 +611,7 @@ router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
         });
       });
 
-      for (const oldUrl of oldImages) {
+      for (const oldUrl of currentImages) {
         if (!combinedImages.includes(oldUrl)) {
           deleteStoredUploadIfLocal(oldUrl);
         }
@@ -537,6 +619,7 @@ router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
 
       res.json({
         ok: true,
+        editPending: false,
         product: hydrateSingleProduct(existing.id),
         message: 'Product updated and submitted for administrator approval.',
       });

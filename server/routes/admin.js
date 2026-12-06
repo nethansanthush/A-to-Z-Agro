@@ -34,6 +34,7 @@ router.get('/overview', (_req, res) => {
     ),
     pendingRegistrations: count(`SELECT COUNT(*) AS c FROM profiles WHERE status = 'pending'`),
     pendingProducts: count(`SELECT COUNT(*) AS c FROM products WHERE status = 'pending'`),
+    pendingProductEditRequests: count(`SELECT COUNT(*) AS c FROM product_edit_requests WHERE status = 'pending'`),
     approvedProducts: count(`SELECT COUNT(*) AS c FROM products WHERE status = 'approved'`),
     pendingEditRequests: count(`SELECT COUNT(*) AS c FROM profile_edit_requests WHERE status = 'pending'`),
     newComments: count(`SELECT COUNT(*) AS c FROM comments WHERE status = 'pending'`),
@@ -742,8 +743,10 @@ router.get('/categories', (_req, res) => {
 router.post('/categories', (req, res) => {
   const nameEn = cleanText(req.body?.name_en, 100);
   const nameSi = cleanText(req.body?.name_si || nameEn, 100);
+  const nameTa = cleanText(req.body?.name_ta || nameEn, 100);
   const descriptionEn = cleanText(req.body?.description_en || '', 300);
   const descriptionSi = cleanText(req.body?.description_si || '', 300);
+  const descriptionTa = cleanText(req.body?.description_ta || '', 300);
   const icon = cleanText(req.body?.icon || 'sprout', 40);
 
   if (!nameEn) return res.status(400).json({ error: 'Category English name is required.' });
@@ -759,9 +762,9 @@ router.post('/categories', (req, res) => {
   const maxSort = queryOne(`SELECT COALESCE(MAX(sort_order), 0) AS m FROM categories`)?.m || 0;
   const id = crypto.randomUUID();
   execute(
-    `INSERT INTO categories (id, slug, name_en, name_si, description_en, description_si, icon, sort_order, is_active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-    [id, slug, nameEn, nameSi, descriptionEn, descriptionSi, icon, maxSort + 1]
+    `INSERT INTO categories (id, slug, name_en, name_si, name_ta, description_en, description_si, description_ta, icon, sort_order, is_active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+    [id, slug, nameEn, nameSi, nameTa, descriptionEn, descriptionSi, descriptionTa, icon, maxSort + 1]
   );
 
   createAuditLog({
@@ -919,6 +922,144 @@ router.delete('/products/:id', (req, res) => {
   }
 
   res.json({ ok: true });
+});
+
+// Approved Product Edit Requests Review (Non-destructive edits)
+router.get('/product-edit-requests', (req, res) => {
+  const status = cleanText(req.query.status || '', 20);
+  const where = status && ['pending', 'approved', 'rejected'].includes(status) ? `WHERE r.status = ?` : '';
+  const rows = queryAll(
+    `SELECT r.*, pr.name AS current_product_name, p.name AS profile_name, p.business_name AS profile_business_name
+     FROM product_edit_requests r
+     JOIN products pr ON pr.id = r.product_id
+     JOIN profiles p ON p.id = r.profile_id
+     ${where}
+     ORDER BY CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END, r.created_at DESC`,
+    where ? [status] : []
+  );
+  res.json(
+    rows.map((r) => ({
+      ...r,
+      requested_changes: JSON.parse(r.requested_changes),
+      previous_snapshot: JSON.parse(r.previous_snapshot),
+    }))
+  );
+});
+
+router.patch('/product-edit-requests/:id/review', (req, res) => {
+  const decision = cleanText(req.body?.decision, 20);
+  const reviewNote = cleanText(req.body?.reviewNote || '', 400);
+
+  if (!['approved', 'rejected'].includes(decision)) {
+    return res.status(400).json({ error: 'Decision must be approved or rejected.' });
+  }
+
+  const editReq = queryOne(`SELECT * FROM product_edit_requests WHERE id = ?`, [req.params.id]);
+  if (!editReq) return res.status(404).json({ error: 'Product edit request not found.' });
+  if (editReq.status !== 'pending') {
+    return res.status(400).json({ error: 'This product edit request has already been reviewed.' });
+  }
+
+  const product = queryOne(`SELECT * FROM products WHERE id = ?`, [editReq.product_id]);
+  if (!product) return res.status(404).json({ error: 'Associated product no longer exists.' });
+
+  const changes = JSON.parse(editReq.requested_changes);
+  const currentImages = queryAll(`SELECT image_url FROM product_images WHERE product_id = ?`, [product.id]).map(
+    (i) => i.image_url
+  );
+
+  if (decision === 'approved') {
+    const duplicate = queryOne(
+      `SELECT id FROM products WHERE profile_id = ? AND lower(trim(name)) = lower(trim(?)) AND id != ? LIMIT 1`,
+      [product.profile_id, changes.name || product.name, product.id]
+    );
+    if (duplicate) {
+      return res.status(409).json({ error: 'Another product under this profile already uses that name.' });
+    }
+  }
+
+  withTransaction(() => {
+    if (decision === 'approved') {
+      execute(
+        `UPDATE products SET
+          category_slug = ?, name = ?, description = ?, price = ?, unit = ?,
+          available_quantity = ?, quantity_unit = ?, cultivation_type = ?, contact_order_info = ?,
+          reviewed_at = datetime('now'), reviewed_by = ?, updated_at = datetime('now')
+         WHERE id = ?`,
+        [
+          changes.category_slug || product.category_slug,
+          changes.name || product.name,
+          changes.description || product.description,
+          changes.price ?? product.price,
+          changes.unit || product.unit,
+          changes.available_quantity || product.available_quantity,
+          changes.quantity_unit || changes.unit || product.quantity_unit || product.unit,
+          changes.cultivation_type || product.cultivation_type,
+          changes.contact_order_info ?? product.contact_order_info,
+          req.user.id,
+          product.id,
+        ]
+      );
+
+      if (Array.isArray(changes.images)) {
+        execute(`DELETE FROM product_images WHERE product_id = ?`, [product.id]);
+        changes.images.slice(0, 3).forEach((url, idx) => {
+          execute(
+            `INSERT INTO product_images (id, product_id, image_url, sort_order) VALUES (?, ?, ?, ?)`,
+            [crypto.randomUUID(), product.id, url, idx]
+          );
+        });
+      }
+    }
+
+    execute(
+      `UPDATE product_edit_requests
+       SET status = ?, review_note = ?, reviewed_at = datetime('now'), reviewed_by = ?
+       WHERE id = ?`,
+      [decision, reviewNote, req.user.id, editReq.id]
+    );
+
+    createNotification({
+      recipientRole: 'producer',
+      recipientProfileId: product.profile_id,
+      type: `product_edit_${decision}`,
+      title:
+        decision === 'approved'
+          ? `Product Update Approved: ${changes.name || product.name}`
+          : `Product Update Rejected: ${product.name}`,
+      message:
+        decision === 'approved'
+          ? `Your updated details for "${changes.name || product.name}" are now live.`
+          : `Your requested update for "${product.name}" was not applied. The previous approved version remains live.${
+              reviewNote ? ` Note: ${reviewNote}` : ''
+            }`,
+      relatedType: 'product',
+      relatedId: product.id,
+    });
+
+    createAuditLog({
+      adminId: req.user.id,
+      action: `product_edit_${decision}`,
+      targetType: 'product_edit_request',
+      targetId: editReq.id,
+      details: { product_id: product.id, reviewNote },
+    });
+  });
+
+  // Cleanup unused images safely after commit
+  if (decision === 'approved' && Array.isArray(changes.images)) {
+    for (const oldUrl of currentImages) {
+      if (!changes.images.includes(oldUrl)) {
+        deleteStoredUploadIfLocal(oldUrl);
+      }
+    }
+  } else if (decision === 'rejected' && Array.isArray(changes.new_uploaded_urls)) {
+    for (const unusedUrl of changes.new_uploaded_urls) {
+      deleteStoredUploadIfLocal(unusedUrl);
+    }
+  }
+
+  res.json({ ok: true, status: decision });
 });
 
 // Audit Logs / Activity History

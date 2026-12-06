@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useSearchParams, Link } from 'react-router-dom';
 import {
   MapPin,
   Phone,
@@ -25,6 +25,7 @@ import { ProductCard } from '../components/ProductCard';
 
 export function ProfileDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
   const { lang, t, categories, districts } = useApp();
 
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -112,10 +113,15 @@ export function ProfileDetailPage() {
           description: p.description,
           external_link: p.external_link,
         });
+        const orderProd = searchParams.get('orderProduct');
+        if (orderProd) {
+          setOrderForm((prev) => ({ ...prev, product_or_service: orderProd }));
+          setShowOrderModal(true);
+        }
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load profile.'))
       .finally(() => setLoading(false));
-  }, [id]);
+  }, [id, searchParams]);
 
   async function handleOrderSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -280,7 +286,11 @@ export function ProfileDetailPage() {
                   {profile.profile_type}
                 </span>
                 <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#eef4ef] text-[#143d27]">
-                  {lang === 'si' ? profile.category_name_si : profile.category_name_en}
+                  {lang === 'si'
+                    ? profile.category_name_si
+                    : lang === 'ta'
+                    ? profile.category_name_ta || profile.category_name_en
+                    : profile.category_name_en}
                 </span>
                 {profile.is_agri_tourism && (
                   <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-[#c6a34f] text-[#0d130f]">

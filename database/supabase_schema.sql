@@ -25,8 +25,10 @@ CREATE TABLE IF NOT EXISTS categories (
   slug TEXT UNIQUE NOT NULL,
   name_en TEXT NOT NULL,
   name_si TEXT NOT NULL,
+  name_ta TEXT NOT NULL DEFAULT '',
   description_en TEXT DEFAULT '',
   description_si TEXT DEFAULT '',
+  description_ta TEXT DEFAULT '',
   icon TEXT DEFAULT 'sprout',
   sort_order INTEGER NOT NULL DEFAULT 0,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -202,6 +204,7 @@ CREATE TABLE IF NOT EXISTS products (
   currency TEXT NOT NULL DEFAULT 'LKR',
   unit TEXT NOT NULL,
   available_quantity TEXT NOT NULL,
+  quantity_unit TEXT NOT NULL DEFAULT '',
   cultivation_type TEXT NOT NULL DEFAULT 'natural' CHECK (cultivation_type IN ('organic', 'natural', 'conventional')),
   contact_order_info TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'hidden')),
@@ -222,6 +225,19 @@ CREATE TABLE IF NOT EXISTS product_images (
   image_url TEXT NOT NULL,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS product_edit_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id UUID NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  profile_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  requested_changes JSONB NOT NULL,
+  previous_snapshot JSONB NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  review_note TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ,
+  reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL
 );
 
 -- 14. ROW LEVEL SECURITY POLICIES (Supabase Production Protection)

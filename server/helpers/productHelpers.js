@@ -17,7 +17,7 @@ export function hydrateProducts(rows) {
     ids
   );
 
-  const categories = queryAll(`SELECT slug, name_en, name_si FROM categories`);
+  const categories = queryAll(`SELECT slug, name_en, name_si, name_ta FROM categories`);
   const catMap = Object.fromEntries(categories.map((c) => [c.slug, c]));
 
   const profileIds = Array.from(new Set(rows.map((r) => r.profile_id)));
@@ -40,6 +40,15 @@ export function hydrateProducts(rows) {
   );
   const ratingMap = Object.fromEntries(ratingRows.map((r) => [r.profile_id, r]));
 
+  const pendingEdits = queryAll(
+    `SELECT product_id, COUNT(*) AS cnt
+     FROM product_edit_requests
+     WHERE product_id IN (${placeholders}) AND status = 'pending'
+     GROUP BY product_id`,
+    ids
+  );
+  const pendingEditMap = Object.fromEntries(pendingEdits.map((r) => [r.product_id, r.cnt]));
+
   const imageMap = new Map();
   for (const img of images) {
     if (!imageMap.has(img.product_id)) imageMap.set(img.product_id, []);
@@ -55,17 +64,20 @@ export function hydrateProducts(rows) {
       category_slug: row.category_slug,
       category_name_en: cat?.name_en || row.category_slug,
       category_name_si: cat?.name_si || row.category_slug,
+      category_name_ta: cat?.name_ta || cat?.name_en || row.category_slug,
       name: row.name,
       description: row.description,
       price: Number(row.price),
       currency: row.currency || 'LKR',
       unit: row.unit,
       available_quantity: row.available_quantity,
+      quantity_unit: row.quantity_unit || row.unit,
       cultivation_type: row.cultivation_type,
       contact_order_info: row.contact_order_info,
       status: row.status,
       rejection_reason: row.rejection_reason,
       reviewed_at: row.reviewed_at,
+      has_pending_edit: (pendingEditMap[row.id] || 0) > 0,
       created_at: row.created_at,
       updated_at: row.updated_at,
       images: imageMap.get(row.id) || [],

@@ -38,6 +38,7 @@ import type {
   NotificationItem,
   OrderItem,
   OrderStatus,
+  ProductEditRequestItem,
   ProductItem,
   Profile,
 } from '../types';
@@ -90,6 +91,7 @@ export function AdminDashboardPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
+  const [productEditRequests, setProductEditRequests] = useState<ProductEditRequestItem[]>([]);
   const [productStatusFilter, setProductStatusFilter] = useState('');
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
 
@@ -115,25 +117,28 @@ export function AdminDashboardPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ov, notifs, profs, prods, edits, comms, ords, msgs, anns, ads, cats, usrs, logs] = await Promise.all([
-        apiRequest<AdminOverview>('/api/admin/overview'),
-        apiRequest<NotificationItem[]>('/api/admin/notifications'),
-        apiRequest<Profile[]>('/api/admin/profiles'),
-        apiRequest<ProductItem[]>('/api/admin/products'),
-        apiRequest<EditRequestItem[]>('/api/admin/edit-requests'),
-        apiRequest<CommentItem[]>('/api/admin/comments'),
-        apiRequest<OrderItem[]>('/api/admin/orders'),
-        apiRequest<MessageItem[]>('/api/admin/messages'),
-        apiRequest<Announcement[]>('/api/admin/announcements'),
-        apiRequest<Advertisement[]>('/api/admin/advertisements'),
-        apiRequest<Category[]>('/api/admin/categories'),
-        apiRequest<AdminUserRow[]>('/api/admin/users'),
-        apiRequest<AuditLogItem[]>('/api/admin/audit-logs'),
-      ]);
+      const [ov, notifs, profs, prods, prodEdits, edits, comms, ords, msgs, anns, ads, cats, usrs, logs] =
+        await Promise.all([
+          apiRequest<AdminOverview>('/api/admin/overview'),
+          apiRequest<NotificationItem[]>('/api/admin/notifications'),
+          apiRequest<Profile[]>('/api/admin/profiles'),
+          apiRequest<ProductItem[]>('/api/admin/products'),
+          apiRequest<ProductEditRequestItem[]>('/api/admin/product-edit-requests'),
+          apiRequest<EditRequestItem[]>('/api/admin/edit-requests'),
+          apiRequest<CommentItem[]>('/api/admin/comments'),
+          apiRequest<OrderItem[]>('/api/admin/orders'),
+          apiRequest<MessageItem[]>('/api/admin/messages'),
+          apiRequest<Announcement[]>('/api/admin/announcements'),
+          apiRequest<Advertisement[]>('/api/admin/advertisements'),
+          apiRequest<Category[]>('/api/admin/categories'),
+          apiRequest<AdminUserRow[]>('/api/admin/users'),
+          apiRequest<AuditLogItem[]>('/api/admin/audit-logs'),
+        ]);
       setOverview(ov);
       setNotifications(notifs);
       setProfiles(profs);
       setProducts(prods);
+      setProductEditRequests(prodEdits);
       setEditRequests(edits);
       setComments(comms);
       setOrders(ords);
@@ -376,12 +381,26 @@ export function AdminDashboardPage() {
     });
   }
 
+  async function reviewProductEditRequest(id: string, decision: 'approved' | 'rejected') {
+    await apiRequest(`/api/admin/product-edit-requests/${id}/review`, {
+      method: 'PATCH',
+      body: JSON.stringify({ decision }),
+    });
+    flash(`Product edit request ${decision}.`);
+    await loadAll();
+  }
+
   const navTabs: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'notifications', label: 'Notifications', icon: Bell, badge: overview?.unreadNotifications },
     { id: 'registrations', label: 'Registrations', icon: ShieldCheck, badge: overview?.pendingRegistrations },
     { id: 'profiles', label: 'All Profiles', icon: Users },
-    { id: 'products', label: 'Products', icon: Package, badge: overview?.pendingProducts },
+    {
+      id: 'products',
+      label: 'Products',
+      icon: Package,
+      badge: (overview?.pendingProducts || 0) + (overview?.pendingProductEditRequests || 0),
+    },
     { id: 'edit_requests', label: 'Edit Requests', icon: FileEdit, badge: overview?.pendingEditRequests },
     { id: 'comments', label: 'Review Moderation', icon: MessageSquare, badge: overview?.newComments },
     { id: 'orders', label: 'Orders', icon: ShoppingBag, badge: overview?.pendingOrders },
@@ -474,6 +493,7 @@ export function AdminDashboardPage() {
                   { label: 'Total Entrepreneurs & Orgs', val: overview.totalEntrepreneurs, target: 'profiles' as AdminTab },
                   { label: 'Pending Registrations', val: overview.pendingRegistrations, target: 'registrations' as AdminTab, highlight: overview.pendingRegistrations > 0 },
                   { label: 'Pending Products', val: overview.pendingProducts, target: 'products' as AdminTab, highlight: overview.pendingProducts > 0 },
+                  { label: 'Product Edit Requests', val: overview.pendingProductEditRequests || 0, target: 'products' as AdminTab, highlight: (overview.pendingProductEditRequests || 0) > 0 },
                   { label: 'Approved Products', val: overview.approvedProducts, target: 'products' as AdminTab },
                   { label: 'Pending Edit Requests', val: overview.pendingEditRequests, target: 'edit_requests' as AdminTab, highlight: overview.pendingEditRequests > 0 },
                   { label: 'New Comments', val: overview.newComments, target: 'comments' as AdminTab, highlight: overview.newComments > 0 },
@@ -831,7 +851,8 @@ export function AdminDashboardPage() {
                                 {pr.category_name_en}
                               </p>
                               <p className="text-[#143d27] font-semibold">
-                                LKR {pr.price.toLocaleString()} / {pr.unit} • Available Qty: {pr.available_quantity}
+                                LKR {pr.price.toLocaleString()} / {pr.unit} • Available Qty: {pr.available_quantity}{' '}
+                                {pr.quantity_unit || pr.unit}
                               </p>
                               <p className="text-[#495b50]">{pr.description}</p>
                               {pr.contact_order_info && (
@@ -890,6 +911,79 @@ export function AdminDashboardPage() {
                         </div>
                       );
                     })}
+                </div>
+              )}
+
+              {productEditRequests.length > 0 && (
+                <div className="pt-6 border-t border-[#e3eae3] space-y-3">
+                  <h3 className="text-base font-bold text-[#0f2e1d]">
+                    Approved Product Edit Requests ({productEditRequests.filter((r) => r.status === 'pending').length}{' '}
+                    pending)
+                  </h3>
+                  {productEditRequests.map((reqItem) => (
+                    <div key={reqItem.id} className="rounded-2xl border border-[#dce6dc] p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="font-bold text-sm text-[#0f2e1d]">{reqItem.current_product_name}</h4>
+                          <p className="text-xs text-[#55695c]">
+                            Producer: {reqItem.profile_business_name || reqItem.profile_name} • Submitted{' '}
+                            {new Date(reqItem.created_at).toLocaleString()}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-[#eef4ef] text-[#143d27]">
+                          {reqItem.status}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        <div className="rounded-xl bg-[#f7faf7] p-3 border border-[#e3eae3]">
+                          <p className="font-bold text-[#495b50] mb-1">Current Live Version</p>
+                          <p><strong>Name:</strong> {String(reqItem.previous_snapshot.name || '')}</p>
+                          <p>
+                            <strong>Price:</strong> LKR {String(reqItem.previous_snapshot.price || '')} /{' '}
+                            {String(reqItem.previous_snapshot.unit || '')}
+                          </p>
+                          <p>
+                            <strong>Qty:</strong> {String(reqItem.previous_snapshot.available_quantity || '')}{' '}
+                            {String(reqItem.previous_snapshot.quantity_unit || '')}
+                          </p>
+                          <p><strong>Description:</strong> {String(reqItem.previous_snapshot.description || '')}</p>
+                        </div>
+                        <div className="rounded-xl bg-[#fcfaf3] p-3 border border-[#c6a34f]/50">
+                          <p className="font-bold text-[#8a6d28] mb-1">Requested Changes</p>
+                          <p><strong>Name:</strong> {String(reqItem.requested_changes.name || '')}</p>
+                          <p>
+                            <strong>Price:</strong> LKR {String(reqItem.requested_changes.price || '')} /{' '}
+                            {String(reqItem.requested_changes.unit || '')}
+                          </p>
+                          <p>
+                            <strong>Qty:</strong> {String(reqItem.requested_changes.available_quantity || '')}{' '}
+                            {String(reqItem.requested_changes.quantity_unit || '')}
+                          </p>
+                          <p><strong>Description:</strong> {String(reqItem.requested_changes.description || '')}</p>
+                        </div>
+                      </div>
+
+                      {reqItem.status === 'pending' && (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => reviewProductEditRequest(reqItem.id, 'approved')}
+                            className="px-4 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold"
+                          >
+                            Approve & Apply Changes
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => reviewProductEditRequest(reqItem.id, 'rejected')}
+                            className="px-4 py-1.5 rounded-xl bg-red-600 text-white text-xs font-semibold"
+                          >
+                            Reject (Keep Current Live)
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

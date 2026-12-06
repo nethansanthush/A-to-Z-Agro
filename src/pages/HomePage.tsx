@@ -172,10 +172,14 @@ export function HomePage() {
               </div>
               <div>
                 <h3 className="font-bold text-[#0f2e1d] text-sm sm:text-base">
-                  {lang === 'si' ? cat.name_si : cat.name_en}
+                  {lang === 'si' ? cat.name_si : lang === 'ta' ? cat.name_ta || cat.name_en : cat.name_en}
                 </h3>
                 <p className="text-xs text-[#55695c] mt-1 line-clamp-2">
-                  {lang === 'si' ? cat.description_si : cat.description_en}
+                  {lang === 'si'
+                    ? cat.description_si
+                    : lang === 'ta'
+                    ? cat.description_ta || cat.description_en
+                    : cat.description_en}
                 </p>
               </div>
             </Link>

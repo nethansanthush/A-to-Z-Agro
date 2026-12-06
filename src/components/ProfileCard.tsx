@@ -13,7 +13,12 @@ export function ProfileCard({ profile }: { profile: Profile }) {
       ? t.directory.entrepreneur
       : t.directory.organization;
 
-  const categoryLabel = lang === 'si' ? profile.category_name_si : profile.category_name_en;
+  const categoryLabel =
+    lang === 'si'
+      ? profile.category_name_si
+      : lang === 'ta'
+      ? profile.category_name_ta || profile.category_name_en
+      : profile.category_name_en;
 
   return (
     <article className="group bg-white rounded-2xl border border-[#e2eae2] overflow-hidden shadow-xs hover:shadow-md hover:border-[#c6a34f]/60 transition-all flex flex-col">

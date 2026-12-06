@@ -80,7 +80,7 @@ export function SearchPage() {
                     to={`/directory?category=${c.slug}`}
                     className="px-4 py-2 rounded-xl bg-white border border-[#dce6dc] hover:border-[#c6a34f] text-sm font-semibold text-[#143d27]"
                   >
-                    {lang === 'si' ? c.name_si : c.name_en}
+                    {lang === 'si' ? c.name_si : lang === 'ta' ? c.name_ta || c.name_en : c.name_en}
                   </Link>
                 ))}
               </div>
