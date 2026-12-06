@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f2e1d"/>
+      <stop offset="100%" stop-color="#1e5638"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d4b56a"/>
+      <stop offset="100%" stop-color="#b58d35"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="520" fill="url(#bg)"/>
+  <circle cx="650" cy="110" r="140" fill="#276944" opacity="0.35"/>
+  <path d="M0 390 Q200 320 420 380 T800 350 L800 520 L0 520 Z" fill="#133824"/>
+  <path d="M0 430 Q260 370 500 420 T800 400 L800 520 L0 520 Z" fill="#0b2215"/>
+  <g transform="translate(260,130)">
+    <circle cx="140" cy="120" r="88" fill="#184a2f" stroke="url(#gold)" stroke-width="4"/>
+    <path d="M140 56 C102 92 94 148 140 184 C186 148 178 92 140 56 Z" fill="#4aa167"/>
+    <path d="M140 70 L140 178" stroke="#e9f5ec" stroke-width="4" stroke-linecap="round"/>
+    <path d="M140 105 L165 88 M140 132 L114 114 M140 154 L164 138" stroke="#e9f5ec" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <text x="400" y="388" text-anchor="middle" fill="#ffffff" font-family="Georgia,serif" font-size="30" font-weight="bold">Highland Organic Produce</text>
+  <text x="400" y="422" text-anchor="middle" fill="#d4b56a" font-family="Arial,sans-serif" font-size="16" letter-spacing="3">BANDARAWELA • SRI LANKA</text>
+</svg>

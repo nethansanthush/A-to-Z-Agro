@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#112219"/>
+      <stop offset="100%" stop-color="#204431"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="520" fill="url(#bg)"/>
+  <g transform="translate(275,115)">
+    <circle cx="125" cy="120" r="88" fill="#173525" stroke="#c6a34f" stroke-width="4"/>
+    <circle cx="125" cy="120" r="22" fill="#d4b56a"/>
+    <ellipse cx="125" cy="78" rx="16" ry="24" fill="#63b87e"/>
+    <ellipse cx="125" cy="162" rx="16" ry="24" fill="#63b87e"/>
+    <ellipse cx="83" cy="120" rx="24" ry="16" fill="#4d9d66"/>
+    <ellipse cx="167" cy="120" rx="24" ry="16" fill="#4d9d66"/>
+  </g>
+  <text x="400" y="388" text-anchor="middle" fill="#ffffff" font-family="Georgia,serif" font-size="30" font-weight="bold">Tropical Fruits &amp; Floriculture</text>
+  <text x="400" y="422" text-anchor="middle" fill="#d4b56a" font-family="Arial,sans-serif" font-size="16" letter-spacing="3">KURUNEGALA • SRI LANKA</text>
+</svg>
