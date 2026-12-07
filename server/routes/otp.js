@@ -1,13 +1,12 @@
 import express from 'express';
 import { requestPhoneOtp, verifyPhoneOtp } from '../otpService.js';
-import { isValidSriLankanOrIntlPhone, cleanText } from '../security.js';
-import { queryOne } from '../db.js';
-import { normalizePhone } from '../security.js';
+import { isValidSriLankanOrIntlPhone, cleanText, normalizePhone } from '../security.js';
+import { findOne } from '../db.js';
 
 const router = express.Router();
 const ALLOWED_PURPOSES = new Set(['registration', 'profile_edit', 'portal_login']);
 
-router.post('/request', async (req, res) => {
+router.post('/request', async (req, res, next) => {
   try {
     const rawPhone = cleanText(req.body?.phone, 30);
     const purpose = cleanText(req.body?.purpose || 'profile_edit', 30);
@@ -24,7 +23,7 @@ router.post('/request', async (req, res) => {
 
     // If editing a specific profile, ensure the phone actually matches the registered profile phone!
     if (purpose === 'profile_edit' && profileId) {
-      const profile = queryOne(`SELECT id, phone FROM profiles WHERE id = ?`, [profileId]);
+      const profile = await findOne('profiles', { where: { id: profileId }, select: 'id,phone' });
       if (!profile) {
         return res.status(404).json({ error: 'Profile not found.' });
       }
@@ -46,21 +45,25 @@ router.post('/request', async (req, res) => {
   }
 });
 
-router.post('/verify', (req, res) => {
-  const rawPhone = cleanText(req.body?.phone, 30);
-  const purpose = cleanText(req.body?.purpose || 'profile_edit', 30);
-  const code = cleanText(req.body?.code, 10);
+router.post('/verify', async (req, res, next) => {
+  try {
+    const rawPhone = cleanText(req.body?.phone, 30);
+    const purpose = cleanText(req.body?.purpose || 'profile_edit', 30);
+    const code = cleanText(req.body?.code, 10);
 
-  if (!ALLOWED_PURPOSES.has(purpose)) {
-    return res.status(400).json({ error: 'Invalid verification purpose.' });
+    if (!ALLOWED_PURPOSES.has(purpose)) {
+      return res.status(400).json({ error: 'Invalid verification purpose.' });
+    }
+
+    const result = await verifyPhoneOtp({ rawPhone, purpose, code });
+    if (!result.ok) {
+      return res.status(400).json({ error: result.error });
+    }
+
+    res.json(result);
+  } catch (err) {
+    next(err);
   }
-
-  const result = verifyPhoneOtp({ rawPhone, purpose, code });
-  if (!result.ok) {
-    return res.status(400).json({ error: result.error });
-  }
-
-  res.json(result);
 });
 
 export default router;

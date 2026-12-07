@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
-import { queryOne, execute } from './db.js';
+import { findOne, insertRow, updateRows, parseDbTimestampMs } from './db.js';
 import { generateOtpCode, generateToken, hashToken, normalizePhone } from './security.js';
 
 const OTP_TTL_MINUTES = 10;
@@ -64,14 +64,13 @@ export async function requestPhoneOtp({ rawPhone, purpose }) {
   }
 
   // Rate limit per phone: prevent spamming within 45 seconds
-  const recent = queryOne(
-    `SELECT id, created_at FROM otp_verifications
-     WHERE phone = ? AND purpose = ?
-     ORDER BY created_at DESC LIMIT 1`,
-    [phone, purpose]
-  );
+  const recent = await findOne('otp_verifications', {
+    where: { phone, purpose },
+    select: 'id,created_at',
+    orderBy: [{ col: 'created_at', asc: false }],
+  });
   if (recent) {
-    const elapsedMs = Date.now() - new Date(recent.created_at + 'Z').getTime();
+    const elapsedMs = Date.now() - parseDbTimestampMs(recent.created_at);
     if (elapsedMs < 45_000) {
       return { ok: false, error: 'Please wait 45 seconds before requesting another OTP.' };
     }
@@ -81,11 +80,13 @@ export async function requestPhoneOtp({ rawPhone, purpose }) {
   const id = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60_000).toISOString();
 
-  execute(
-    `INSERT INTO otp_verifications (id, phone, purpose, code_hash, expires_at)
-     VALUES (?, ?, ?, ?, ?)`,
-    [id, phone, purpose, hashToken(`${phone}:${purpose}:${code}`), expiresAt]
-  );
+  await insertRow('otp_verifications', {
+    id,
+    phone,
+    purpose,
+    code_hash: hashToken(`${phone}:${purpose}:${code}`),
+    expires_at: expiresAt,
+  });
 
   const smsText = `A to Z Agro verification code: ${code}. Valid for ${OTP_TTL_MINUTES} minutes. Do not share this code.`;
   const dispatchResult = await dispatchSms(phone, smsText);
@@ -111,25 +112,23 @@ export async function requestPhoneOtp({ rawPhone, purpose }) {
   };
 }
 
-export function verifyPhoneOtp({ rawPhone, purpose, code }) {
+export async function verifyPhoneOtp({ rawPhone, purpose, code }) {
   const phone = normalizePhone(rawPhone);
   const cleanCode = String(code || '').trim();
   if (!phone || !/^\d{6}$/.test(cleanCode)) {
     return { ok: false, error: 'Please enter a valid 6-digit verification code.' };
   }
 
-  const record = queryOne(
-    `SELECT * FROM otp_verifications
-     WHERE phone = ? AND purpose = ? AND verified = 0 AND used = 0
-     ORDER BY created_at DESC LIMIT 1`,
-    [phone, purpose]
-  );
+  const record = await findOne('otp_verifications', {
+    where: { phone, purpose, verified: false, used: false },
+    orderBy: [{ col: 'created_at', asc: false }],
+  });
 
   if (!record) {
     return { ok: false, error: 'No active verification request found. Please request a new OTP.' };
   }
 
-  if (new Date(record.expires_at).getTime() < Date.now()) {
+  if (parseDbTimestampMs(record.expires_at) < Date.now()) {
     return { ok: false, error: 'Verification code has expired. Please request a new OTP.' };
   }
 
@@ -139,17 +138,21 @@ export function verifyPhoneOtp({ rawPhone, purpose, code }) {
 
   const expectedHash = hashToken(`${phone}:${purpose}:${cleanCode}`);
   if (expectedHash !== record.code_hash) {
-    execute(`UPDATE otp_verifications SET attempts = attempts + 1 WHERE id = ?`, [record.id]);
+    await updateRows('otp_verifications', {
+      where: { id: record.id },
+      data: { attempts: (record.attempts || 0) + 1 },
+    });
     return { ok: false, error: 'Incorrect verification code.' };
   }
 
   const verificationToken = generateToken(24);
-  execute(
-    `UPDATE otp_verifications
-     SET verified = 1, verification_token_hash = ?
-     WHERE id = ?`,
-    [hashToken(verificationToken), record.id]
-  );
+  await updateRows('otp_verifications', {
+    where: { id: record.id },
+    data: {
+      verified: true,
+      verification_token_hash: hashToken(verificationToken),
+    },
+  });
 
   return {
     ok: true,
@@ -158,18 +161,25 @@ export function verifyPhoneOtp({ rawPhone, purpose, code }) {
   };
 }
 
-export function consumeVerificationToken({ token, expectedPhone, purpose }) {
+export async function consumeVerificationToken({ token, expectedPhone, purpose }) {
   if (!token) return false;
   const phone = normalizePhone(expectedPhone);
-  const record = queryOne(
-    `SELECT * FROM otp_verifications
-     WHERE verification_token_hash = ? AND purpose = ? AND verified = 1 AND used = 0`,
-    [hashToken(token), purpose]
-  );
+  const record = await findOne('otp_verifications', {
+    where: {
+      verification_token_hash: hashToken(token),
+      purpose,
+      verified: true,
+      used: false,
+    },
+  });
+
   if (!record) return false;
   if (record.phone !== phone) return false;
-  if (new Date(record.expires_at).getTime() < Date.now()) return false;
+  if (parseDbTimestampMs(record.expires_at) < Date.now()) return false;
 
-  execute(`UPDATE otp_verifications SET used = 1 WHERE id = ?`, [record.id]);
+  await updateRows('otp_verifications', {
+    where: { id: record.id },
+    data: { used: true },
+  });
   return true;
 }

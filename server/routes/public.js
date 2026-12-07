@@ -1,9 +1,10 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import {
-  queryAll,
-  queryOne,
-  execute,
+  findMany,
+  findOne,
+  insertRow,
+  updateRows,
   withTransaction,
   createNotification,
 } from '../db.js';
@@ -17,22 +18,35 @@ import {
 } from '../security.js';
 import { hydrateProfiles, hydrateSingleProfile } from '../helpers/profileHelpers.js';
 import { hydrateProducts, hydrateSingleProduct } from '../helpers/productHelpers.js';
-import { uploadProfilePhotos, validateUploadedImages, cleanupFiles } from '../middleware/upload.js';
+import {
+  uploadProfilePhotos,
+  validateUploadedImages,
+  persistUploadedImages,
+  cleanupStoredUrls,
+} from '../middleware/upload.js';
 import { consumeVerificationToken } from '../otpService.js';
 import { SRI_LANKA_DISTRICTS, DIVISIONAL_SECRETARIATS_BY_DISTRICT } from '../data/sriLankaLocations.js';
 
 const router = express.Router();
+const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 router.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'A to Z Agro API', timestamp: new Date().toISOString() });
 });
 
-router.get('/categories', (_req, res) => {
-  const rows = queryAll(
-    `SELECT * FROM categories WHERE is_active = 1 ORDER BY sort_order ASC, name_en ASC`
-  );
-  res.json(rows);
-});
+router.get(
+  '/categories',
+  asyncHandler(async (_req, res) => {
+    const rows = await findMany('categories', {
+      where: { is_active: true },
+      orderBy: [
+        { col: 'sort_order', asc: true },
+        { col: 'name_en', asc: true },
+      ],
+    });
+    res.json(rows);
+  })
+);
 
 router.get('/locations', (_req, res) => {
   res.json({
@@ -42,128 +56,141 @@ router.get('/locations', (_req, res) => {
 });
 
 // Public Directory: strictly ONLY approved profiles
-router.get('/profiles', (req, res) => {
-  const q = cleanText(req.query.q || '', 120).toLowerCase();
-  const category = cleanText(req.query.category || '', 80);
-  const type = cleanText(req.query.type || '', 30);
-  const district = cleanText(req.query.district || '', 80);
-  const ds = cleanText(req.query.ds || '', 80).toLowerCase();
-  const product = cleanText(req.query.product || '', 80).toLowerCase();
-  const service = cleanText(req.query.service || '', 80).toLowerCase();
-  const agriTourism = req.query.agriTourism === 'true' || req.query.agriTourism === '1';
-  const featured = req.query.featured === 'true' || req.query.featured === '1';
-  const limit = Math.min(Math.max(Number(req.query.limit || 60), 1), 200);
-  const offset = Math.max(Number(req.query.offset || 0), 0);
+router.get(
+  '/profiles',
+  asyncHandler(async (req, res) => {
+    const q = cleanText(req.query.q || '', 120).toLowerCase();
+    const category = cleanText(req.query.category || '', 80);
+    const type = cleanText(req.query.type || '', 30);
+    const district = cleanText(req.query.district || '', 80);
+    const ds = cleanText(req.query.ds || '', 80).toLowerCase();
+    const product = cleanText(req.query.product || '', 80).toLowerCase();
+    const service = cleanText(req.query.service || '', 80).toLowerCase();
+    const agriTourism = req.query.agriTourism === 'true' || req.query.agriTourism === '1';
+    const featured = req.query.featured === 'true' || req.query.featured === '1';
+    const limit = Math.min(Math.max(Number(req.query.limit || 60), 1), 200);
+    const offset = Math.max(Number(req.query.offset || 0), 0);
 
-  const conditions = [`p.status = 'approved'`];
-  const params = [];
+    const where = { status: 'approved' };
+    const whereLowerEq = {};
+    const whereIlike = {};
+    const ilikeGroups = [];
+    let orFilters = null;
 
-  if (type && ['farmer', 'entrepreneur', 'organization'].includes(type)) {
-    conditions.push(`p.profile_type = ?`);
-    params.push(type);
-  }
-  if (category) {
-    if (category === 'agri-tourism') {
-      conditions.push(`(p.category_slug = 'agri-tourism' OR p.is_agri_tourism = 1)`);
-    } else {
-      conditions.push(`p.category_slug = ?`);
-      params.push(category);
+    if (type && ['farmer', 'entrepreneur', 'organization'].includes(type)) {
+      where.profile_type = type;
     }
-  }
-  if (district) {
-    conditions.push(`lower(p.district) = lower(?)`);
-    params.push(district);
-  }
-  if (ds) {
-    conditions.push(`lower(p.divisional_secretariat) LIKE ?`);
-    params.push(`%${ds}%`);
-  }
-  if (product) {
-    conditions.push(`lower(p.products) LIKE ?`);
-    params.push(`%${product}%`);
-  }
-  if (service) {
-    conditions.push(`(lower(p.services) LIKE ? OR lower(p.agri_tourism_services) LIKE ?)`);
-    params.push(`%${service}%`, `%${service}%`);
-  }
-  if (agriTourism) {
-    conditions.push(`(p.is_agri_tourism = 1 OR p.category_slug = 'agri-tourism')`);
-  }
-  if (featured) {
-    conditions.push(`p.featured = 1`);
-  }
-  if (q) {
-    const like = `%${q}%`;
-    conditions.push(
-      `(lower(p.name) LIKE ? OR lower(p.business_name) LIKE ? OR lower(p.products) LIKE ? OR lower(p.services) LIKE ? OR lower(p.district) LIKE ? OR lower(p.divisional_secretariat) LIKE ? OR lower(p.village) LIKE ? OR lower(p.description) LIKE ?)`
-    );
-    params.push(like, like, like, like, like, like, like, like);
-  }
+    if (category) {
+      if (category === 'agri-tourism') {
+        orFilters = [
+          { col: 'category_slug', op: 'eq', val: 'agri-tourism' },
+          { col: 'is_agri_tourism', op: 'eq', val: true },
+        ];
+      } else {
+        where.category_slug = category;
+      }
+    }
+    if (district) {
+      whereLowerEq.district = district;
+    }
+    if (ds) {
+      whereIlike.divisional_secretariat = ds;
+    }
+    if (product) {
+      whereIlike.products = product;
+    }
+    if (service) {
+      ilikeGroups.push({ cols: ['services', 'agri_tourism_services'], pattern: service });
+    }
+    if (agriTourism) {
+      orFilters = [
+        { col: 'is_agri_tourism', op: 'eq', val: true },
+        { col: 'category_slug', op: 'eq', val: 'agri-tourism' },
+      ];
+    }
+    if (featured) {
+      where.featured = true;
+    }
+    if (q) {
+      ilikeGroups.push({
+        cols: [
+          'name',
+          'business_name',
+          'products',
+          'services',
+          'district',
+          'divisional_secretariat',
+          'village',
+          'description',
+        ],
+        pattern: q,
+      });
+    }
 
-  const sql = `
-    SELECT p.* FROM profiles p
-    WHERE ${conditions.join(' AND ')}
-    ORDER BY p.featured DESC, p.created_at DESC
-    LIMIT ? OFFSET ?
-  `;
-  const rows = queryAll(sql, [...params, limit, offset]);
-  res.json(hydrateProfiles(rows));
-});
+    const rows = await findMany('profiles', {
+      where,
+      whereLowerEq,
+      whereIlike,
+      ilikeGroups,
+      orFilters,
+      orderBy: [
+        { col: 'featured', asc: false },
+        { col: 'created_at', asc: false },
+      ],
+      limit,
+      offset,
+    });
+    res.json(await hydrateProfiles(rows));
+  })
+);
 
 // Single Public Profile (only approved, unless admin or owning producer)
-router.get('/profiles/:id', (req, res) => {
-  const profile = hydrateSingleProfile(req.params.id);
-  if (!profile) {
-    return res.status(404).json({ error: 'Profile not found.' });
-  }
-
-  const isAdmin = req.user?.role === 'admin';
-  const isOwner = req.user && profile.user_id && req.user.id === profile.user_id;
-
-  if (profile.status !== 'approved' && !isAdmin && !isOwner) {
-    return res.status(404).json({ error: 'Profile is not publicly available.' });
-  }
-
-  const approvedComments = queryAll(
-    `SELECT id, visitor_name, rating, comment, order_code, is_verified_order, created_at
-     FROM comments
-     WHERE profile_id = ? AND status = 'approved'
-     ORDER BY created_at DESC`,
-    [profile.id]
-  );
-
-  const distRows = queryAll(
-    `SELECT rating, COUNT(*) AS cnt
-     FROM comments
-     WHERE profile_id = ? AND status = 'approved' AND rating IS NOT NULL
-     GROUP BY rating`,
-    [profile.id]
-  );
-  const ratingDistribution = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
-  for (const r of distRows) {
-    if (r.rating >= 1 && r.rating <= 5) {
-      ratingDistribution[r.rating] = r.cnt;
+router.get(
+  '/profiles/:id',
+  asyncHandler(async (req, res) => {
+    const profile = await hydrateSingleProfile(req.params.id);
+    if (!profile) {
+      return res.status(404).json({ error: 'Profile not found.' });
     }
-  }
 
-  const approvedProductRows = queryAll(
-    `SELECT * FROM products
-     WHERE profile_id = ? AND status = 'approved'
-     ORDER BY created_at DESC`,
-    [profile.id]
-  );
+    const isAdmin = req.user?.role === 'admin';
+    const isOwner = req.user && profile.user_id && req.user.id === profile.user_id;
 
-  res.json({
-    ...profile,
-    comments: approvedComments,
-    ratingDistribution,
-    productsList: hydrateProducts(approvedProductRows),
-  });
-});
+    if (profile.status !== 'approved' && !isAdmin && !isOwner) {
+      return res.status(404).json({ error: 'Profile is not publicly available.' });
+    }
+
+    const [approvedComments, approvedProductRows] = await Promise.all([
+      findMany('comments', {
+        select: 'id,visitor_name,rating,comment,order_code,is_verified_order,created_at',
+        where: { profile_id: profile.id, status: 'approved' },
+        orderBy: [{ col: 'created_at', asc: false }],
+      }),
+      findMany('products', {
+        where: { profile_id: profile.id, status: 'approved' },
+        orderBy: [{ col: 'created_at', asc: false }],
+      }),
+    ]);
+
+    const ratingDistribution = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+    for (const c of approvedComments) {
+      if (c.rating >= 1 && c.rating <= 5) {
+        ratingDistribution[c.rating] += 1;
+      }
+    }
+
+    res.json({
+      ...profile,
+      comments: approvedComments,
+      ratingDistribution,
+      productsList: await hydrateProducts(approvedProductRows),
+    });
+  })
+);
 
 // Farmer / Entrepreneur / Organization Registration (Always saves as PENDING)
 router.post('/profiles/register', (req, res) => {
-  uploadProfilePhotos(req, res, (uploadErr) => {
+  uploadProfilePhotos(req, res, async (uploadErr) => {
     if (uploadErr) {
       return res.status(400).json({ error: uploadErr.message || 'Image upload failed.' });
     }
@@ -174,6 +201,7 @@ router.post('/profiles/register', (req, res) => {
       return res.status(400).json({ error: validation.error });
     }
 
+    let uploadedUrls = [];
     try {
       const profileType = cleanText(req.body?.profile_type, 30);
       const name = cleanText(req.body?.name, 120);
@@ -198,28 +226,23 @@ router.post('/profiles/register', (req, res) => {
       const portalPassword = req.body?.password ? String(req.body.password) : '';
 
       if (!['farmer', 'entrepreneur', 'organization'].includes(profileType)) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Please select Farmer, Entrepreneur, or Organization.' });
       }
       if (!name || !village || !district || !divisionalSecretariat || !description) {
-        cleanupFiles(files);
         return res.status(400).json({
           error: 'Name, village, district, divisional secretariat, and description are required.',
         });
       }
       if (!isValidSriLankanOrIntlPhone(rawPhone)) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Please provide a valid telephone number.' });
       }
       if (!isValidEmail(email)) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Please provide a valid email address.' });
       }
 
       const phone = normalizePhone(rawPhone);
-      const existingProfile = queryOne(`SELECT id FROM profiles WHERE phone = ? LIMIT 1`, [phone]);
+      const existingProfile = await findOne('profiles', { where: { phone }, select: 'id' });
       if (existingProfile) {
-        cleanupFiles(files);
         return res.status(409).json({
           error:
             'A farmer or business profile with this telephone number already exists. Please sign in to the Producer Portal to manage or edit your profile.',
@@ -228,85 +251,87 @@ router.post('/profiles/register', (req, res) => {
 
       const linkCheck = sanitizeExternalLink(externalLinkRaw);
       if (!linkCheck.valid) {
-        cleanupFiles(files);
         return res.status(400).json({ error: linkCheck.error });
       }
 
-      const catExists = queryOne(`SELECT slug FROM categories WHERE slug = ?`, [categorySlug]);
+      if (portalPassword && portalPassword.length < 6) {
+        return res.status(400).json({ error: 'Account password must be at least 6 characters.' });
+      }
+
+      const catExists = await findOne('categories', { where: { slug: categorySlug }, select: 'slug' });
       const finalCategorySlug = catExists ? categorySlug : 'other-agriculture-businesses';
 
       const phoneVerified = phoneVerificationToken
-        ? consumeVerificationToken({
+        ? await consumeVerificationToken({
             token: phoneVerificationToken,
             expectedPhone: phone,
             purpose: 'registration',
           })
         : false;
 
-      if (portalPassword && portalPassword.length < 6) {
-        cleanupFiles(files);
-        return res.status(400).json({ error: 'Account password must be at least 6 characters.' });
-      }
-
+      uploadedUrls = await persistUploadedImages(validation.items, 'profiles');
       const profileId = crypto.randomUUID();
 
-      withTransaction(() => {
+      await withTransaction(async () => {
         let userId = null;
-        const existingUserByPhone = queryOne(`SELECT id FROM users WHERE phone = ?`, [phone]);
+        const existingUserByPhone = await findOne('users', { where: { phone }, select: 'id' });
         if (existingUserByPhone) {
           userId = existingUserByPhone.id;
           if (phoneVerified) {
-            execute(`UPDATE users SET phone_verified = 1 WHERE id = ?`, [userId]);
+            await updateRows('users', { where: { id: userId }, data: { phone_verified: true } });
           }
         } else {
-          const emailConflict = email ? queryOne(`SELECT id FROM users WHERE lower(email) = ?`, [email]) : null;
+          const emailConflict = email
+            ? await findOne('users', { whereLowerEq: { email }, select: 'id' })
+            : null;
           userId = crypto.randomUUID();
           const pwd = portalPassword || crypto.randomBytes(16).toString('hex');
-          execute(
-            `INSERT INTO users (id, name, email, phone, password_hash, role, is_active, phone_verified)
-             VALUES (?, ?, ?, ?, ?, 'producer', 1, ?)`,
-            [userId, name, emailConflict ? null : email || null, phone, hashPassword(pwd), phoneVerified ? 1 : 0]
-          );
+          await insertRow('users', {
+            id: userId,
+            name,
+            email: emailConflict ? null : email || null,
+            phone,
+            password_hash: hashPassword(pwd),
+            role: 'producer',
+            is_active: true,
+            phone_verified: Boolean(phoneVerified),
+          });
         }
 
-        execute(
-          `INSERT INTO profiles (
-            id, user_id, profile_type, name, business_name, category_slug,
-            is_agri_tourism, agri_tourism_services, village, district, divisional_secretariat,
-            phone, email, description, products, services, external_link, external_link_type,
-            status, featured, phone_verified
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?)`,
-          [
-            profileId,
-            userId,
-            profileType,
-            name,
-            businessName,
-            finalCategorySlug,
-            isAgriTourism ? 1 : 0,
-            agriTourismServices,
-            village,
-            district,
-            divisionalSecretariat,
-            phone,
-            email,
-            description,
-            products,
-            services,
-            linkCheck.url,
-            linkCheck.type,
-            phoneVerified ? 1 : 0,
-          ]
-        );
-
-        validation.urls.forEach((imgUrl, idx) => {
-          execute(
-            `INSERT INTO profile_images (id, profile_id, image_url, sort_order) VALUES (?, ?, ?, ?)`,
-            [crypto.randomUUID(), profileId, imgUrl, idx]
-          );
+        await insertRow('profiles', {
+          id: profileId,
+          user_id: userId,
+          profile_type: profileType,
+          name,
+          business_name: businessName,
+          category_slug: finalCategorySlug,
+          is_agri_tourism: Boolean(isAgriTourism),
+          agri_tourism_services: agriTourismServices,
+          village,
+          district,
+          divisional_secretariat: divisionalSecretariat,
+          phone,
+          email,
+          description,
+          products,
+          services,
+          external_link: linkCheck.url,
+          external_link_type: linkCheck.type,
+          status: 'pending',
+          featured: false,
+          phone_verified: Boolean(phoneVerified),
         });
 
-        createNotification({
+        for (let idx = 0; idx < uploadedUrls.length; idx += 1) {
+          await insertRow('profile_images', {
+            id: crypto.randomUUID(),
+            profile_id: profileId,
+            image_url: uploadedUrls[idx],
+            sort_order: idx,
+          });
+        }
+
+        await createNotification({
           recipientRole: 'admin',
           type: 'new_registration',
           title: 'New Registration Pending Approval',
@@ -323,7 +348,7 @@ router.post('/profiles/register', (req, res) => {
         message: 'Your registration has been submitted successfully and is waiting for administrator approval.',
       });
     } catch (err) {
-      cleanupFiles(files);
+      await cleanupStoredUrls(uploadedUrls);
       console.error('Registration error:', err);
       res.status(500).json({ error: 'Unable to save registration. Please try again.' });
     }
@@ -331,468 +356,541 @@ router.post('/profiles/register', (req, res) => {
 });
 
 // Visitor Review & Rating (Always PENDING moderation)
-router.post('/profiles/:id/comments', (req, res) => {
-  const profile = queryOne(`SELECT id, name, business_name, status FROM profiles WHERE id = ?`, [req.params.id]);
-  if (!profile || profile.status !== 'approved') {
-    return res.status(404).json({ error: 'Approved profile not found.' });
-  }
-
-  const visitorName = cleanText(req.body?.visitor_name, 100);
-  const visitorPhone = normalizePhone(req.body?.visitor_phone || '');
-  const comment = cleanText(req.body?.comment, 1200);
-  const ratingRaw = req.body?.rating;
-  const rating = ratingRaw !== undefined && ratingRaw !== '' && ratingRaw !== null ? Number(ratingRaw) : NaN;
-  const rawOrderRef = cleanText(req.body?.order_id || req.body?.order_code || '', 80);
-
-  if (!visitorName || !comment) {
-    return res.status(400).json({ error: 'Customer name and review comment are required.' });
-  }
-  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-    return res.status(400).json({ error: 'Please select a star rating between 1 and 5.' });
-  }
-
-  let linkedOrderId = null;
-  let linkedOrderCode = '';
-  let isVerifiedOrder = 0;
-
-  if (rawOrderRef) {
-    const order = queryOne(
-      `SELECT * FROM orders WHERE upper(order_code) = upper(?) OR id = ? LIMIT 1`,
-      [rawOrderRef, rawOrderRef]
-    );
-    if (!order) {
-      return res.status(400).json({ error: 'Order ID not found. Please check your Order Code or leave it blank.' });
+router.post(
+  '/profiles/:id/comments',
+  asyncHandler(async (req, res) => {
+    const profile = await findOne('profiles', {
+      where: { id: req.params.id },
+      select: 'id,name,business_name,status',
+    });
+    if (!profile || profile.status !== 'approved') {
+      return res.status(404).json({ error: 'Approved profile not found.' });
     }
-    if (order.profile_id !== profile.id) {
-      return res.status(403).json({
-        error: 'This Order ID belongs to a different farmer or business and cannot be attached here.',
+
+    const visitorName = cleanText(req.body?.visitor_name, 100);
+    const visitorPhone = normalizePhone(req.body?.visitor_phone || '');
+    const comment = cleanText(req.body?.comment, 1200);
+    const ratingRaw = req.body?.rating;
+    const rating = ratingRaw !== undefined && ratingRaw !== '' && ratingRaw !== null ? Number(ratingRaw) : NaN;
+    const rawOrderRef = cleanText(req.body?.order_id || req.body?.order_code || '', 80);
+
+    if (!visitorName || !comment) {
+      return res.status(400).json({ error: 'Customer name and review comment are required.' });
+    }
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return res.status(400).json({ error: 'Please select a star rating between 1 and 5.' });
+    }
+
+    let linkedOrderId = null;
+    let linkedOrderCode = '';
+    let isVerifiedOrder = false;
+
+    if (rawOrderRef) {
+      const order = await findOne('orders', {
+        orFilters: [
+          { col: 'order_code', op: 'lowerEq', val: rawOrderRef },
+          { col: 'id', op: 'eq', val: rawOrderRef },
+        ],
       });
+      if (!order) {
+        return res.status(400).json({ error: 'Order ID not found. Please check your Order Code or leave it blank.' });
+      }
+      if (order.profile_id !== profile.id) {
+        return res.status(403).json({
+          error: 'This Order ID belongs to a different farmer or business and cannot be attached here.',
+        });
+      }
+      if (order.status === 'cancelled') {
+        return res.status(400).json({ error: 'Cancelled orders cannot be linked to a verified review.' });
+      }
+      const existingForOrder = await findOne('comments', { where: { order_id: order.id }, select: 'id' });
+      if (existingForOrder) {
+        return res.status(409).json({ error: 'A review has already been submitted for this order.' });
+      }
+      linkedOrderId = order.id;
+      linkedOrderCode = order.order_code;
+      isVerifiedOrder = ['completed', 'accepted', 'processing'].includes(order.status);
+    } else {
+      const existingComments = await findMany('comments', {
+        where: { profile_id: profile.id },
+        select: 'id,visitor_name,comment',
+      });
+      const normName = visitorName.trim().toLowerCase();
+      const normComment = comment.trim().toLowerCase();
+      const dupReview = existingComments.find(
+        (c) =>
+          String(c.visitor_name || '').trim().toLowerCase() === normName &&
+          String(c.comment || '').trim().toLowerCase() === normComment
+      );
+      if (dupReview) {
+        return res.status(409).json({ error: 'A duplicate review has already been submitted.' });
+      }
     }
-    if (order.status === 'cancelled') {
-      return res.status(400).json({ error: 'Cancelled orders cannot be linked to a verified review.' });
-    }
-    const existingForOrder = queryOne(`SELECT id FROM comments WHERE order_id = ? LIMIT 1`, [order.id]);
-    if (existingForOrder) {
-      return res.status(409).json({ error: 'A review has already been submitted for this order.' });
-    }
-    linkedOrderId = order.id;
-    linkedOrderCode = order.order_code;
-    isVerifiedOrder = ['completed', 'accepted', 'processing'].includes(order.status) ? 1 : 0;
-  } else {
-    const dupReview = queryOne(
-      `SELECT id FROM comments
-       WHERE profile_id = ? AND lower(trim(visitor_name)) = lower(trim(?)) AND lower(trim(comment)) = lower(trim(?))
-       LIMIT 1`,
-      [profile.id, visitorName, comment]
-    );
-    if (dupReview) {
-      return res.status(409).json({ error: 'A duplicate review has already been submitted.' });
-    }
-  }
 
-  const commentId = crypto.randomUUID();
-  const displayTarget = profile.business_name || profile.name;
-  const starsText = '★'.repeat(rating) + '☆'.repeat(5 - rating);
-  const dateStr = new Date().toLocaleDateString();
+    const commentId = crypto.randomUUID();
+    const displayTarget = profile.business_name || profile.name;
+    const starsText = '★'.repeat(rating) + '☆'.repeat(5 - rating);
+    const dateStr = new Date().toLocaleDateString();
 
-  withTransaction(() => {
-    execute(
-      `INSERT INTO comments (
-        id, profile_id, user_id, visitor_name, visitor_phone, rating, comment,
-        order_id, order_code, is_verified_order, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-      [
-        commentId,
-        profile.id,
-        req.user?.id || null,
-        visitorName,
-        visitorPhone,
+    await withTransaction(async () => {
+      await insertRow('comments', {
+        id: commentId,
+        profile_id: profile.id,
+        user_id: req.user?.id || null,
+        visitor_name: visitorName,
+        visitor_phone: visitorPhone,
         rating,
         comment,
-        linkedOrderId,
-        linkedOrderCode,
-        isVerifiedOrder,
-      ]
-    );
+        order_id: linkedOrderId,
+        order_code: linkedOrderCode,
+        is_verified_order: isVerifiedOrder,
+        status: 'pending',
+      });
 
-    createNotification({
-      recipientRole: 'admin',
-      type: 'new_comment',
-      title: 'New Customer Review Pending Approval',
-      message: `${displayTarget} • Rating: ${starsText} (${rating}/5) • Customer: ${visitorName} • ${dateStr}`,
-      relatedType: 'comment',
-      relatedId: commentId,
+      await createNotification({
+        recipientRole: 'admin',
+        type: 'new_comment',
+        title: 'New Customer Review Pending Approval',
+        message: `${displayTarget} • Rating: ${starsText} (${rating}/5) • Customer: ${visitorName} • ${dateStr}`,
+        relatedType: 'comment',
+        relatedId: commentId,
+      });
+
+      await createNotification({
+        recipientRole: 'producer',
+        recipientProfileId: profile.id,
+        type: 'new_review_pending',
+        title: 'New Customer Review Pending Approval',
+        message: `New customer review submitted. Rating: ${starsText} (${rating}/5). Status: Pending Administrator Approval.`,
+        relatedType: 'comment',
+        relatedId: commentId,
+      });
     });
 
-    createNotification({
-      recipientRole: 'producer',
-      recipientProfileId: profile.id,
-      type: 'new_review_pending',
-      title: 'New Customer Review Pending Approval',
-      message: `New customer review submitted. Rating: ${starsText} (${rating}/5). Status: Pending Administrator Approval.`,
-      relatedType: 'comment',
-      relatedId: commentId,
+    res.status(201).json({
+      ok: true,
+      id: commentId,
+      status: 'pending',
+      message: 'Thank you. Your review has been submitted and is waiting for administrator approval.',
     });
-  });
-
-  res.status(201).json({
-    ok: true,
-    id: commentId,
-    status: 'pending',
-    message: 'Thank you. Your review has been submitted and is waiting for administrator approval.',
-  });
-});
+  })
+);
 
 // Customer Inquiry to Profile (Notifies BOTH Producer AND Admin)
-router.post('/profiles/:id/inquiries', (req, res) => {
-  const profile = queryOne(`SELECT id, name, business_name, status FROM profiles WHERE id = ?`, [req.params.id]);
-  if (!profile || profile.status !== 'approved') {
-    return res.status(404).json({ error: 'Approved profile not found.' });
-  }
+router.post(
+  '/profiles/:id/inquiries',
+  asyncHandler(async (req, res) => {
+    const profile = await findOne('profiles', {
+      where: { id: req.params.id },
+      select: 'id,name,business_name,status',
+    });
+    if (!profile || profile.status !== 'approved') {
+      return res.status(404).json({ error: 'Approved profile not found.' });
+    }
 
-  const senderName = cleanText(req.body?.name, 120);
-  const rawPhone = cleanText(req.body?.phone, 30);
-  const senderEmail = cleanText(req.body?.email, 150);
-  const message = cleanText(req.body?.message, 2000);
+    const senderName = cleanText(req.body?.name, 120);
+    const rawPhone = cleanText(req.body?.phone, 30);
+    const senderEmail = cleanText(req.body?.email, 150);
+    const message = cleanText(req.body?.message, 2000);
 
-  if (!senderName || !isValidSriLankanOrIntlPhone(rawPhone) || !message) {
-    return res.status(400).json({ error: 'Customer name, valid phone number, and message are required.' });
-  }
-  if (!isValidEmail(senderEmail)) {
-    return res.status(400).json({ error: 'Invalid email address.' });
-  }
+    if (!senderName || !isValidSriLankanOrIntlPhone(rawPhone) || !message) {
+      return res.status(400).json({ error: 'Customer name, valid phone number, and message are required.' });
+    }
+    if (!isValidEmail(senderEmail)) {
+      return res.status(400).json({ error: 'Invalid email address.' });
+    }
 
-  const msgId = crypto.randomUUID();
-  const displayTarget = profile.business_name || profile.name;
+    const msgId = crypto.randomUUID();
+    const displayTarget = profile.business_name || profile.name;
+    const phone = normalizePhone(rawPhone);
 
-  withTransaction(() => {
-    execute(
-      `INSERT INTO messages (id, message_type, profile_id, sender_name, sender_phone, sender_email, subject, message, status)
-       VALUES (?, 'profile_inquiry', ?, ?, ?, ?, ?, ?, 'unread')`,
-      [msgId, profile.id, senderName, normalizePhone(rawPhone), senderEmail, `Inquiry for ${displayTarget}`, message]
-    );
+    await withTransaction(async () => {
+      await insertRow('messages', {
+        id: msgId,
+        message_type: 'profile_inquiry',
+        profile_id: profile.id,
+        sender_name: senderName,
+        sender_phone: phone,
+        sender_email: senderEmail,
+        subject: `Inquiry for ${displayTarget}`,
+        message,
+        status: 'unread',
+      });
 
-    createNotification({
-      recipientRole: 'producer',
-      recipientProfileId: profile.id,
-      type: 'new_inquiry',
-      title: 'New Customer Inquiry',
-      message: `${senderName} (${normalizePhone(rawPhone)}): "${message.slice(0, 120)}"`,
-      relatedType: 'message',
-      relatedId: msgId,
+      await createNotification({
+        recipientRole: 'producer',
+        recipientProfileId: profile.id,
+        type: 'new_inquiry',
+        title: 'New Customer Inquiry',
+        message: `${senderName} (${phone}): "${message.slice(0, 120)}"`,
+        relatedType: 'message',
+        relatedId: msgId,
+      });
+
+      await createNotification({
+        recipientRole: 'admin',
+        type: 'new_inquiry',
+        title: `Customer Inquiry → ${displayTarget}`,
+        message: `${senderName} sent an inquiry to ${displayTarget}.`,
+        relatedType: 'message',
+        relatedId: msgId,
+      });
     });
 
-    createNotification({
-      recipientRole: 'admin',
-      type: 'new_inquiry',
-      title: `Customer Inquiry → ${displayTarget}`,
-      message: `${senderName} sent an inquiry to ${displayTarget}.`,
-      relatedType: 'message',
-      relatedId: msgId,
+    res.status(201).json({
+      ok: true,
+      id: msgId,
+      message: 'Your inquiry has been sent directly to the producer and logged safely.',
     });
-  });
-
-  res.status(201).json({
-    ok: true,
-    id: msgId,
-    message: 'Your inquiry has been sent directly to the producer and logged safely.',
-  });
-});
+  })
+);
 
 // Order / Service Request (Notifies BOTH Producer AND Admin directly)
-router.post('/profiles/:id/orders', (req, res) => {
-  const profile = queryOne(`SELECT id, name, business_name, status FROM profiles WHERE id = ?`, [req.params.id]);
-  if (!profile || profile.status !== 'approved') {
-    return res.status(404).json({ error: 'Approved profile not found.' });
-  }
-
-  const customerName = cleanText(req.body?.customer_name, 120);
-  const rawPhone = cleanText(req.body?.customer_phone, 30);
-  const customerEmail = cleanText(req.body?.customer_email, 150);
-  const productOrService = cleanText(req.body?.product_or_service, 200);
-  const quantity = cleanText(req.body?.quantity, 80);
-  const requiredDate = cleanText(req.body?.required_date, 30);
-  const deliveryLocation = cleanText(req.body?.delivery_location, 300);
-  const message = cleanText(req.body?.message, 1500);
-
-  if (
-    !customerName ||
-    !isValidSriLankanOrIntlPhone(rawPhone) ||
-    !productOrService ||
-    !quantity ||
-    !requiredDate ||
-    !deliveryLocation
-  ) {
-    return res.status(400).json({
-      error: 'Customer name, valid phone, product/service, quantity, required date, and delivery location are required.',
+router.post(
+  '/profiles/:id/orders',
+  asyncHandler(async (req, res) => {
+    const profile = await findOne('profiles', {
+      where: { id: req.params.id },
+      select: 'id,name,business_name,status',
     });
-  }
-  if (!isValidEmail(customerEmail)) {
-    return res.status(400).json({ error: 'Invalid email address.' });
-  }
+    if (!profile || profile.status !== 'approved') {
+      return res.status(404).json({ error: 'Approved profile not found.' });
+    }
 
-  const orderId = crypto.randomUUID();
-  const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const randPart = crypto.randomBytes(2).toString('hex').toUpperCase();
-  const orderCode = `ATOZ-${datePart}-${randPart}`;
-  const customerPhone = normalizePhone(rawPhone);
-  const displayTarget = profile.business_name || profile.name;
+    const customerName = cleanText(req.body?.customer_name, 120);
+    const rawPhone = cleanText(req.body?.customer_phone, 30);
+    const customerEmail = cleanText(req.body?.customer_email, 150);
+    const productOrService = cleanText(req.body?.product_or_service, 200);
+    const quantity = cleanText(req.body?.quantity, 80);
+    const requiredDate = cleanText(req.body?.required_date, 30);
+    const deliveryLocation = cleanText(req.body?.delivery_location, 300);
+    const message = cleanText(req.body?.message, 1500);
 
-  withTransaction(() => {
-    execute(
-      `INSERT INTO orders (
-        id, order_code, profile_id, customer_name, customer_phone, customer_email,
-        product_or_service, quantity, required_date, delivery_location, message, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-      [
-        orderId,
-        orderCode,
-        profile.id,
-        customerName,
-        customerPhone,
-        customerEmail,
-        productOrService,
+    if (
+      !customerName ||
+      !isValidSriLankanOrIntlPhone(rawPhone) ||
+      !productOrService ||
+      !quantity ||
+      !requiredDate ||
+      !deliveryLocation
+    ) {
+      return res.status(400).json({
+        error: 'Customer name, valid phone, product/service, quantity, required date, and delivery location are required.',
+      });
+    }
+    if (!isValidEmail(customerEmail)) {
+      return res.status(400).json({ error: 'Invalid email address.' });
+    }
+
+    const orderId = crypto.randomUUID();
+    const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const randPart = crypto.randomBytes(2).toString('hex').toUpperCase();
+    const orderCode = `ATOZ-${datePart}-${randPart}`;
+    const customerPhone = normalizePhone(rawPhone);
+    const displayTarget = profile.business_name || profile.name;
+
+    await withTransaction(async () => {
+      await insertRow('orders', {
+        id: orderId,
+        order_code: orderCode,
+        profile_id: profile.id,
+        customer_name: customerName,
+        customer_phone: customerPhone,
+        customer_email: customerEmail,
+        product_or_service: productOrService,
         quantity,
-        requiredDate,
-        deliveryLocation,
+        required_date: requiredDate,
+        delivery_location: deliveryLocation,
         message,
-      ]
-    );
+        status: 'pending',
+      });
 
-    createNotification({
-      recipientRole: 'producer',
-      recipientProfileId: profile.id,
-      type: 'new_order',
-      title: `New Order Request (${orderCode})`,
-      message: `${customerName} requested ${quantity} of ${productOrService} for ${requiredDate}.`,
-      relatedType: 'order',
-      relatedId: orderId,
+      await createNotification({
+        recipientRole: 'producer',
+        recipientProfileId: profile.id,
+        type: 'new_order',
+        title: `New Order Request (${orderCode})`,
+        message: `${customerName} requested ${quantity} of ${productOrService} for ${requiredDate}.`,
+        relatedType: 'order',
+        relatedId: orderId,
+      });
+
+      await createNotification({
+        recipientRole: 'admin',
+        type: 'new_order',
+        title: `New Order ${orderCode} → ${displayTarget}`,
+        message: `${customerName} placed an order for ${quantity} (${productOrService}) with ${displayTarget}.`,
+        relatedType: 'order',
+        relatedId: orderId,
+      });
     });
 
-    createNotification({
-      recipientRole: 'admin',
-      type: 'new_order',
-      title: `New Order ${orderCode} → ${displayTarget}`,
-      message: `${customerName} placed an order for ${quantity} (${productOrService}) with ${displayTarget}.`,
-      relatedType: 'order',
-      relatedId: orderId,
+    res.status(201).json({
+      ok: true,
+      id: orderId,
+      orderCode,
+      status: 'pending',
+      message: `Order ${orderCode} submitted! Both the producer and platform monitoring team have been notified.`,
     });
-  });
-
-  res.status(201).json({
-    ok: true,
-    id: orderId,
-    orderCode,
-    status: 'pending',
-    message: `Order ${orderCode} submitted! Both the producer and platform monitoring team have been notified.`,
-  });
-});
+  })
+);
 
 // Customer Order Status Lookup (Requires matching Order Code + Customer Phone)
-router.get('/orders/track', (req, res) => {
-  const orderCode = cleanText(req.query.orderCode || '', 40).toUpperCase();
-  const phone = normalizePhone(req.query.phone || '');
+router.get(
+  '/orders/track',
+  asyncHandler(async (req, res) => {
+    const orderCode = cleanText(req.query.orderCode || '', 40).toUpperCase();
+    const phone = normalizePhone(req.query.phone || '');
 
-  if (!orderCode || !phone) {
-    return res.status(400).json({ error: 'Order code and telephone number are required.' });
-  }
+    if (!orderCode || !phone) {
+      return res.status(400).json({ error: 'Order code and telephone number are required.' });
+    }
 
-  const order = queryOne(
-    `SELECT o.order_code, o.product_or_service, o.quantity, o.required_date,
-            o.delivery_location, o.status, o.created_at, o.updated_at,
-            p.name AS producer_name, p.business_name AS producer_business_name, p.district AS producer_district
-     FROM orders o
-     JOIN profiles p ON p.id = o.profile_id
-     WHERE upper(o.order_code) = ? AND o.customer_phone = ?`,
-    [orderCode, phone]
-  );
+    const order = await findOne('orders', {
+      whereLowerEq: { order_code: orderCode },
+      where: { customer_phone: phone },
+    });
 
-  if (!order) {
-    return res.status(404).json({ error: 'No matching order found for that order code and phone number.' });
-  }
+    if (!order) {
+      return res.status(404).json({ error: 'No matching order found for that order code and phone number.' });
+    }
 
-  res.json(order);
-});
+    const profile = await findOne('profiles', {
+      where: { id: order.profile_id },
+      select: 'name,business_name,district',
+    });
+
+    res.json({
+      order_code: order.order_code,
+      product_or_service: order.product_or_service,
+      quantity: order.quantity,
+      required_date: order.required_date,
+      delivery_location: order.delivery_location,
+      status: order.status,
+      created_at: order.created_at,
+      updated_at: order.updated_at,
+      producer_name: profile?.name || '',
+      producer_business_name: profile?.business_name || '',
+      producer_district: profile?.district || '',
+    });
+  })
+);
 
 // Contact Page Form Submission
-router.post('/contact', (req, res) => {
-  const senderName = cleanText(req.body?.name, 120);
-  const rawPhone = cleanText(req.body?.phone, 30);
-  const senderEmail = cleanText(req.body?.email, 150);
-  const subject = cleanText(req.body?.subject || 'General Contact Inquiry', 160);
-  const message = cleanText(req.body?.message, 2500);
+router.post(
+  '/contact',
+  asyncHandler(async (req, res) => {
+    const senderName = cleanText(req.body?.name, 120);
+    const rawPhone = cleanText(req.body?.phone, 30);
+    const senderEmail = cleanText(req.body?.email, 150);
+    const subject = cleanText(req.body?.subject || 'General Contact Inquiry', 160);
+    const message = cleanText(req.body?.message, 2500);
 
-  if (!senderName || !isValidSriLankanOrIntlPhone(rawPhone) || !message) {
-    return res.status(400).json({ error: 'Name, valid phone number, and message are required.' });
-  }
-  if (!isValidEmail(senderEmail)) {
-    return res.status(400).json({ error: 'Invalid email address.' });
-  }
+    if (!senderName || !isValidSriLankanOrIntlPhone(rawPhone) || !message) {
+      return res.status(400).json({ error: 'Name, valid phone number, and message are required.' });
+    }
+    if (!isValidEmail(senderEmail)) {
+      return res.status(400).json({ error: 'Invalid email address.' });
+    }
 
-  const msgId = crypto.randomUUID();
-  const phone = normalizePhone(rawPhone);
+    const msgId = crypto.randomUUID();
+    const phone = normalizePhone(rawPhone);
 
-  withTransaction(() => {
-    execute(
-      `INSERT INTO messages (id, message_type, profile_id, sender_name, sender_phone, sender_email, subject, message, status)
-       VALUES (?, 'contact_form', NULL, ?, ?, ?, ?, ?, 'unread')`,
-      [msgId, senderName, phone, senderEmail, subject, message]
-    );
+    await withTransaction(async () => {
+      await insertRow('messages', {
+        id: msgId,
+        message_type: 'contact_form',
+        profile_id: null,
+        sender_name: senderName,
+        sender_phone: phone,
+        sender_email: senderEmail,
+        subject,
+        message,
+        status: 'unread',
+      });
 
-    createNotification({
-      recipientRole: 'admin',
-      type: 'contact_message',
-      title: `Contact Message: ${subject}`,
-      message: `${senderName} (${phone}) sent a message via the Contact page.`,
-      relatedType: 'message',
-      relatedId: msgId,
+      await createNotification({
+        recipientRole: 'admin',
+        type: 'contact_message',
+        title: `Contact Message: ${subject}`,
+        message: `${senderName} (${phone}) sent a message via the Contact page.`,
+        relatedType: 'message',
+        relatedId: msgId,
+      });
     });
-  });
 
-  res.status(201).json({
-    ok: true,
-    message: 'Thank you for contacting A to Z Agro. Your message has been received by our team.',
-  });
-});
+    res.status(201).json({
+      ok: true,
+      message: 'Thank you for contacting A to Z Agro. Your message has been received by our team.',
+    });
+  })
+);
 
 // Published Announcements
-router.get('/announcements', (_req, res) => {
-  const rows = queryAll(
-    `SELECT id, title, category, content, media_url, created_at, updated_at
-     FROM announcements
-     WHERE status = 'published'
-     ORDER BY created_at DESC`
-  );
-  res.json(rows);
-});
+router.get(
+  '/announcements',
+  asyncHandler(async (_req, res) => {
+    const rows = await findMany('announcements', {
+      select: 'id,title,category,content,media_url,created_at,updated_at',
+      where: { status: 'published' },
+      orderBy: [{ col: 'created_at', asc: false }],
+    });
+    res.json(rows);
+  })
+);
 
 // Published Video Advertisements
-router.get('/advertisements', (_req, res) => {
-  const rows = queryAll(
-    `SELECT id, title, category, video_url, description, created_at, updated_at
-     FROM advertisements
-     WHERE status = 'published'
-     ORDER BY created_at DESC`
-  );
-  res.json(rows);
-});
+router.get(
+  '/advertisements',
+  asyncHandler(async (_req, res) => {
+    const rows = await findMany('advertisements', {
+      select: 'id,title,category,video_url,description,created_at,updated_at',
+      where: { status: 'published' },
+      orderBy: [{ col: 'created_at', asc: false }],
+    });
+    res.json(rows);
+  })
+);
 
 // Public Approved Products (ONLY approved products belonging to approved farmer/business profiles)
-router.get('/products', (req, res) => {
-  const category = cleanText(req.query.category || '', 80);
-  const q = cleanText(req.query.q || '', 120).toLowerCase();
-  const cultivation = cleanText(req.query.cultivation || '', 30);
-  const district = cleanText(req.query.district || '', 80);
-  const profileId = cleanText(req.query.profileId || '', 80);
+router.get(
+  '/products',
+  asyncHandler(async (req, res) => {
+    const category = cleanText(req.query.category || '', 80);
+    const q = cleanText(req.query.q || '', 120).toLowerCase();
+    const cultivation = cleanText(req.query.cultivation || '', 30);
+    const district = cleanText(req.query.district || '', 80);
+    const profileId = cleanText(req.query.profileId || '', 80);
 
-  const conditions = [`pr.status = 'approved'`, `p.status = 'approved'`];
-  const params = [];
+    const profWhere = { status: 'approved' };
+    if (profileId) profWhere.id = profileId;
+    const approvedProfiles = await findMany('profiles', {
+      where: profWhere,
+      whereLowerEq: district ? { district } : {},
+      select: 'id,name,business_name,district',
+    });
+    if (!approvedProfiles.length) {
+      return res.json([]);
+    }
+    const approvedProfileMap = new Map(approvedProfiles.map((p) => [p.id, p]));
 
-  if (category) {
-    conditions.push(`pr.category_slug = ?`);
-    params.push(category);
-  }
-  if (cultivation && ['organic', 'natural', 'conventional'].includes(cultivation)) {
-    conditions.push(`pr.cultivation_type = ?`);
-    params.push(cultivation);
-  }
-  if (district) {
-    conditions.push(`lower(p.district) = lower(?)`);
-    params.push(district);
-  }
-  if (profileId) {
-    conditions.push(`pr.profile_id = ?`);
-    params.push(profileId);
-  }
-  if (q) {
-    const like = `%${q}%`;
-    conditions.push(
-      `(lower(pr.name) LIKE ? OR lower(pr.description) LIKE ? OR lower(p.name) LIKE ? OR lower(p.business_name) LIKE ? OR lower(p.district) LIKE ?)`
-    );
-    params.push(like, like, like, like, like);
-  }
+    const prodWhere = { status: 'approved' };
+    if (category) prodWhere.category_slug = category;
+    if (cultivation && ['organic', 'natural', 'conventional'].includes(cultivation)) {
+      prodWhere.cultivation_type = cultivation;
+    }
 
-  const rows = queryAll(
-    `SELECT pr.*
-     FROM products pr
-     JOIN profiles p ON p.id = pr.profile_id
-     WHERE ${conditions.join(' AND ')}
-     ORDER BY pr.created_at DESC
-     LIMIT 120`,
-    params
-  );
+    let rows = await findMany('products', {
+      where: prodWhere,
+      inFilters: { profile_id: approvedProfiles.map((p) => p.id) },
+      orderBy: [{ col: 'created_at', asc: false }],
+      limit: q ? 250 : 120,
+    });
 
-  res.json(hydrateProducts(rows));
-});
+    if (q) {
+      rows = rows
+        .filter((pr) => {
+          const prof = approvedProfileMap.get(pr.profile_id);
+          return (
+            String(pr.name || '').toLowerCase().includes(q) ||
+            String(pr.description || '').toLowerCase().includes(q) ||
+            String(prof?.name || '').toLowerCase().includes(q) ||
+            String(prof?.business_name || '').toLowerCase().includes(q) ||
+            String(prof?.district || '').toLowerCase().includes(q)
+          );
+        })
+        .slice(0, 120);
+    }
+
+    res.json(await hydrateProducts(rows));
+  })
+);
 
 // Single Public Product Detail (strictly approved product of approved profile, unless admin or owning producer)
-router.get('/products/:id', (req, res) => {
-  const product = hydrateSingleProduct(req.params.id);
-  if (!product) {
-    return res.status(404).json({ error: 'Product not found.' });
-  }
+router.get(
+  '/products/:id',
+  asyncHandler(async (req, res) => {
+    const product = await hydrateSingleProduct(req.params.id);
+    if (!product) {
+      return res.status(404).json({ error: 'Product not found.' });
+    }
 
-  const profileRow = queryOne(`SELECT user_id, status FROM profiles WHERE id = ?`, [product.profile_id]);
-  const isAdmin = req.user?.role === 'admin';
-  const isOwner = req.user && profileRow?.user_id && req.user.id === profileRow.user_id;
+    const profileRow = await findOne('profiles', {
+      where: { id: product.profile_id },
+      select: 'user_id,status',
+    });
+    const isAdmin = req.user?.role === 'admin';
+    const isOwner = req.user && profileRow?.user_id && req.user.id === profileRow.user_id;
 
-  if ((product.status !== 'approved' || profileRow?.status !== 'approved') && !isAdmin && !isOwner) {
-    return res.status(404).json({ error: 'Product is not publicly available.' });
-  }
+    if ((product.status !== 'approved' || profileRow?.status !== 'approved') && !isAdmin && !isOwner) {
+      return res.status(404).json({ error: 'Product is not publicly available.' });
+    }
 
-  res.json(product);
-});
+    res.json(product);
+  })
+);
 
 // Global Search across profiles, products, categories, and announcements
-router.get('/search', (req, res) => {
-  const q = cleanText(req.query.q || '', 120).toLowerCase();
-  if (!q) {
-    return res.json({ profiles: [], products: [], categories: [], announcements: [] });
-  }
-  const like = `%${q}%`;
+router.get(
+  '/search',
+  asyncHandler(async (req, res) => {
+    const q = cleanText(req.query.q || '', 120).toLowerCase();
+    if (!q) {
+      return res.json({ profiles: [], products: [], categories: [], announcements: [] });
+    }
 
-  const profileRows = queryAll(
-    `SELECT * FROM profiles
-     WHERE status = 'approved' AND (
-       lower(name) LIKE ? OR lower(business_name) LIKE ? OR lower(products) LIKE ?
-       OR lower(services) LIKE ? OR lower(district) LIKE ? OR lower(divisional_secretariat) LIKE ?
-       OR lower(village) LIKE ? OR lower(description) LIKE ?
-     )
-     ORDER BY featured DESC, created_at DESC
-     LIMIT 24`,
-    [like, like, like, like, like, like, like, like]
-  );
+    const [profileRows, approvedProfileIdsRows, candidateProducts, categories, announcements] = await Promise.all([
+      findMany('profiles', {
+        where: { status: 'approved' },
+        ilikeOr: {
+          cols: [
+            'name',
+            'business_name',
+            'products',
+            'services',
+            'district',
+            'divisional_secretariat',
+            'village',
+            'description',
+          ],
+          pattern: q,
+        },
+        orderBy: [
+          { col: 'featured', asc: false },
+          { col: 'created_at', asc: false },
+        ],
+        limit: 24,
+      }),
+      findMany('profiles', { where: { status: 'approved' }, select: 'id' }),
+      findMany('products', {
+        where: { status: 'approved' },
+        ilikeOr: { cols: ['name', 'description'], pattern: q },
+        orderBy: [{ col: 'created_at', asc: false }],
+        limit: 40,
+      }),
+      findMany('categories', {
+        where: { is_active: true },
+        ilikeOr: { cols: ['name_en', 'name_si', 'name_ta', 'description_en'], pattern: q },
+      }),
+      findMany('announcements', {
+        select: 'id,title,category,content,created_at',
+        where: { status: 'published' },
+        ilikeOr: { cols: ['title', 'content'], pattern: q },
+        orderBy: [{ col: 'created_at', asc: false }],
+        limit: 10,
+      }),
+    ]);
 
-  const productRows = queryAll(
-    `SELECT pr.*
-     FROM products pr
-     JOIN profiles p ON p.id = pr.profile_id
-     WHERE pr.status = 'approved' AND p.status = 'approved'
-       AND (lower(pr.name) LIKE ? OR lower(pr.description) LIKE ?)
-     ORDER BY pr.created_at DESC
-     LIMIT 24`,
-    [like, like]
-  );
+    const approvedIdSet = new Set(approvedProfileIdsRows.map((p) => p.id));
+    const productRows = candidateProducts.filter((pr) => approvedIdSet.has(pr.profile_id)).slice(0, 24);
 
-  const categories = queryAll(
-    `SELECT * FROM categories
-     WHERE is_active = 1 AND (lower(name_en) LIKE ? OR lower(name_si) LIKE ? OR lower(name_ta) LIKE ? OR lower(description_en) LIKE ?)`,
-    [like, like, like, like]
-  );
-
-  const announcements = queryAll(
-    `SELECT id, title, category, content, created_at FROM announcements
-     WHERE status = 'published' AND (lower(title) LIKE ? OR lower(content) LIKE ?)
-     ORDER BY created_at DESC LIMIT 10`,
-    [like, like]
-  );
-
-  res.json({
-    profiles: hydrateProfiles(profileRows),
-    products: hydrateProducts(productRows),
-    categories,
-    announcements,
-  });
-});
+    res.json({
+      profiles: await hydrateProfiles(profileRows),
+      products: await hydrateProducts(productRows),
+      categories,
+      announcements,
+    });
+  })
+);
 
 export default router;

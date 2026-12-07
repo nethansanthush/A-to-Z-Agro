@@ -6,6 +6,8 @@ import path from 'node:path';
 
 // Use isolated temporary database & uploads directory for clean deterministic testing
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atozagro-test-'));
+process.env.DB_ENGINE = 'sqlite';
+process.env.STORAGE_ENGINE = 'local';
 process.env.SQLITE_DB_PATH = path.join(tmpDir, 'test.db');
 process.env.NODE_ENV = 'test';
 process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
@@ -16,7 +18,7 @@ const { config } = await import('../config.js');
 config.uploadsDir = path.join(tmpDir, 'uploads');
 fs.mkdirSync(config.uploadsDir, { recursive: true });
 
-const app = createApp();
+const app = await createApp();
 const server = await new Promise((resolve) => {
   const s = app.listen(0, () => resolve(s));
 });

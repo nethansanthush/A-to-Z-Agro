@@ -48,6 +48,15 @@ export const config = {
   adminPhone: process.env.ADMIN_PHONE || '0775554515',
   adminInitialPassword: process.env.ADMIN_INITIAL_PASSWORD || '',
   sqliteDbPath: path.resolve(ROOT_DIR, process.env.SQLITE_DB_PATH || './server/data/atozagro.db'),
+  dbEngine: (process.env.DB_ENGINE || 'auto').trim().toLowerCase(),
+  storageEngine: (process.env.STORAGE_ENGINE || 'auto').trim().toLowerCase(),
+  databaseUrl: (process.env.DATABASE_URL || '').trim(),
+  databaseSsl: (process.env.DATABASE_SSL || '').trim().toLowerCase(),
+  supabase: {
+    url: (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, ''),
+    serviceRoleKey: (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim(),
+    storageBucket: (process.env.SUPABASE_STORAGE_BUCKET || 'atoz-agro-media').trim() || 'atoz-agro-media',
+  },
   uploadsDir: path.join(ROOT_DIR, 'server', 'uploads'),
   smsProvider,
   // Show Development / Testing OTP on screen only when SMS_PROVIDER is disabled unless explicitly turned off.
@@ -64,3 +73,22 @@ export const config = {
     fromNumber: process.env.TWILIO_FROM_NUMBER || '',
   },
 };
+
+export function getActiveDbEngine() {
+  const mode = (process.env.DB_ENGINE || config.dbEngine || 'auto').trim().toLowerCase();
+  if (mode === 'sqlite') return 'sqlite';
+  if (mode === 'postgres' || (mode === 'auto' && config.databaseUrl)) return 'postgres';
+  if (mode === 'supabase' || (mode === 'auto' && config.supabase.url && config.supabase.serviceRoleKey)) {
+    return 'supabase';
+  }
+  return 'sqlite';
+}
+
+export function getActiveStorageEngine() {
+  const mode = (process.env.STORAGE_ENGINE || config.storageEngine || 'auto').trim().toLowerCase();
+  if (mode === 'local') return 'local';
+  if (mode === 'supabase' || (mode === 'auto' && config.supabase.url && config.supabase.serviceRoleKey)) {
+    return 'supabase';
+  }
+  return 'local';
+}

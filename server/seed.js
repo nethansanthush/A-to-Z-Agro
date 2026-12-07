@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
-import { queryOne, execute, createNotification } from './db.js';
+import { findOne, countRows, insertRow, updateRows, createNotification } from './db.js';
 import { hashPassword, normalizePhone } from './security.js';
 
 export const DEFAULT_CATEGORIES = [
@@ -127,59 +127,54 @@ export const DEFAULT_CATEGORIES = [
   },
 ];
 
-export function seedDatabase() {
+export async function seedDatabase() {
   // 1. Ensure Admin User exists (password read strictly from environment configuration)
-  const existingAdmin = queryOne(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`);
+  const existingAdmin = await findOne('users', { where: { role: 'admin' }, select: 'id' });
   if (!existingAdmin) {
     if (!config.adminInitialPassword) {
       throw new Error(
         'ADMIN_INITIAL_PASSWORD must be configured in environment variables (.env) before initial bootstrap.'
       );
     }
-    execute(
-      `INSERT INTO users (id, name, email, phone, password_hash, role, is_active, phone_verified)
-       VALUES (?, ?, ?, ?, ?, 'admin', 1, 1)`,
-      [
-        crypto.randomUUID(),
-        config.adminName,
-        config.adminEmail,
-        normalizePhone(config.adminPhone),
-        hashPassword(config.adminInitialPassword),
-      ]
-    );
+    await insertRow('users', {
+      id: crypto.randomUUID(),
+      name: config.adminName,
+      email: config.adminEmail,
+      phone: normalizePhone(config.adminPhone),
+      password_hash: hashPassword(config.adminInitialPassword),
+      role: 'admin',
+      is_active: true,
+      phone_verified: true,
+    });
   }
 
   // 2. Ensure Categories exist (and backfill Tamil names on existing categories)
   for (const cat of DEFAULT_CATEGORIES) {
-    const exists = queryOne(`SELECT id, name_ta FROM categories WHERE slug = ?`, [cat.slug]);
+    const exists = await findOne('categories', { where: { slug: cat.slug }, select: 'id,name_ta' });
     if (!exists) {
-      execute(
-        `INSERT INTO categories (id, slug, name_en, name_si, name_ta, description_en, description_si, description_ta, icon, sort_order, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-        [
-          crypto.randomUUID(),
-          cat.slug,
-          cat.name_en,
-          cat.name_si,
-          cat.name_ta,
-          cat.description_en,
-          cat.description_si,
-          cat.description_ta,
-          cat.icon,
-          cat.sort_order,
-        ]
-      );
+      await insertRow('categories', {
+        id: crypto.randomUUID(),
+        slug: cat.slug,
+        name_en: cat.name_en,
+        name_si: cat.name_si,
+        name_ta: cat.name_ta,
+        description_en: cat.description_en,
+        description_si: cat.description_si,
+        description_ta: cat.description_ta,
+        icon: cat.icon,
+        sort_order: cat.sort_order,
+        is_active: true,
+      });
     } else if (!exists.name_ta) {
-      execute(`UPDATE categories SET name_ta = ?, description_ta = ? WHERE id = ?`, [
-        cat.name_ta,
-        cat.description_ta,
-        exists.id,
-      ]);
+      await updateRows('categories', {
+        where: { id: exists.id },
+        data: { name_ta: cat.name_ta, description_ta: cat.description_ta },
+      });
     }
   }
 
   // 3. Seed realistic Sri Lankan initial profiles only when database has 0 profiles
-  const profileCount = queryOne(`SELECT COUNT(*) AS count FROM profiles`)?.count || 0;
+  const profileCount = await countRows('profiles');
   if (profileCount === 0) {
 
   const sampleProfiles = [
@@ -353,121 +348,96 @@ export function seedDatabase() {
   ];
 
   for (const p of sampleProfiles) {
-    execute(
-      `INSERT INTO profiles (
-        id, profile_type, name, business_name, category_slug, is_agri_tourism, agri_tourism_services,
-        village, district, divisional_secretariat, phone, email, description, products, services,
-        external_link, external_link_type, status, featured, phone_verified
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        p.id,
-        p.profile_type,
-        p.name,
-        p.business_name,
-        p.category_slug,
-        p.is_agri_tourism,
-        p.agri_tourism_services,
-        p.village,
-        p.district,
-        p.divisional_secretariat,
-        p.phone,
-        p.email,
-        p.description,
-        p.products,
-        p.services,
-        p.external_link,
-        p.external_link_type,
-        p.status,
-        p.featured,
-        p.phone_verified,
-      ]
-    );
-
-    p.images.forEach((imgUrl, idx) => {
-      execute(
-        `INSERT INTO profile_images (id, profile_id, image_url, sort_order) VALUES (?, ?, ?, ?)`,
-        [crypto.randomUUID(), p.id, imgUrl, idx]
-      );
+    await insertRow('profiles', {
+      id: p.id,
+      profile_type: p.profile_type,
+      name: p.name,
+      business_name: p.business_name,
+      category_slug: p.category_slug,
+      is_agri_tourism: Boolean(p.is_agri_tourism),
+      agri_tourism_services: p.agri_tourism_services,
+      village: p.village,
+      district: p.district,
+      divisional_secretariat: p.divisional_secretariat,
+      phone: p.phone,
+      email: p.email,
+      description: p.description,
+      products: p.products,
+      services: p.services,
+      external_link: p.external_link,
+      external_link_type: p.external_link_type,
+      status: p.status,
+      featured: Boolean(p.featured),
+      phone_verified: Boolean(p.phone_verified),
     });
+
+    for (let idx = 0; idx < p.images.length; idx += 1) {
+      await insertRow('profile_images', {
+        id: crypto.randomUUID(),
+        profile_id: p.id,
+        image_url: p.images[idx],
+        sort_order: idx,
+      });
+    }
   }
 
   // Sample comments (1 approved, 1 pending moderation)
-  execute(
-    `INSERT INTO comments (id, profile_id, visitor_name, visitor_phone, rating, comment, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [
-      crypto.randomUUID(),
-      'prof-uwa-highland',
-      'Amaya Perera',
-      '0771239876',
-      5,
-      'Ordered 40 kg of organic carrots and heirloom tomatoes for our Bandarawela guest house. Super fresh and delivered right on time.',
-      'approved',
-    ]
-  );
+  await insertRow('comments', {
+    id: crypto.randomUUID(),
+    profile_id: 'prof-uwa-highland',
+    visitor_name: 'Amaya Perera',
+    visitor_phone: '0771239876',
+    rating: 5,
+    comment: 'Ordered 40 kg of organic carrots and heirloom tomatoes for our Bandarawela guest house. Super fresh and delivered right on time.',
+    status: 'approved',
+  });
 
-  execute(
-    `INSERT INTO comments (id, profile_id, visitor_name, visitor_phone, rating, comment, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [
-      crypto.randomUUID(),
-      'prof-matale-spice',
-      'Kasun Fernando',
-      '0719876543',
-      5,
-      'Excellent Ceylon cinnamon aroma! Looking forward to placing a larger export order next month.',
-      'pending',
-    ]
-  );
+  await insertRow('comments', {
+    id: crypto.randomUUID(),
+    profile_id: 'prof-matale-spice',
+    visitor_name: 'Kasun Fernando',
+    visitor_phone: '0719876543',
+    rating: 5,
+    comment: 'Excellent Ceylon cinnamon aroma! Looking forward to placing a larger export order next month.',
+    status: 'pending',
+  });
 
   // Sample announcements
-  execute(
-    `INSERT INTO announcements (id, title, category, content, status)
-     VALUES (?, ?, ?, ?, 'published')`,
-    [
-      crypto.randomUUID(),
-      'Maha Season Sustainable Cultivation & Direct Buyer Onboarding',
-      'seasonal_notice',
-      'A to Z Agro is onboarding verified Sri Lankan farmers, spice growers, and agri-tourism hosts for the upcoming harvest cycle. Verified profiles gain direct order requests and buyer inquiry routing across all 25 districts.',
-    ]
-  );
-  execute(
-    `INSERT INTO announcements (id, title, category, content, status)
-     VALUES (?, ?, ?, ?, 'published')`,
-    [
-      crypto.randomUUID(),
-      'Free Digital Branding Support for Rural Organic Cooperatives',
-      'farmer_notice',
-      'Agricultural societies and women-led farming collectives in Badulla, Matale, and Nuwara Eliya can now register on A to Z Agro to showcase their products to local hotels and international buyers.',
-    ]
-  );
+  await insertRow('announcements', {
+    id: crypto.randomUUID(),
+    title: 'Maha Season Sustainable Cultivation & Direct Buyer Onboarding',
+    category: 'seasonal_notice',
+    content: 'A to Z Agro is onboarding verified Sri Lankan farmers, spice growers, and agri-tourism hosts for the upcoming harvest cycle. Verified profiles gain direct order requests and buyer inquiry routing across all 25 districts.',
+    status: 'published',
+  });
+  await insertRow('announcements', {
+    id: crypto.randomUUID(),
+    title: 'Free Digital Branding Support for Rural Organic Cooperatives',
+    category: 'farmer_notice',
+    content: 'Agricultural societies and women-led farming collectives in Badulla, Matale, and Nuwara Eliya can now register on A to Z Agro to showcase their products to local hotels and international buyers.',
+    status: 'published',
+  });
 
   // Sample video advertisements
-  execute(
-    `INSERT INTO advertisements (id, title, category, video_url, description, status)
-     VALUES (?, ?, ?, ?, ?, 'published')`,
-    [
-      crypto.randomUUID(),
-      'Sustainable Highland Farming in Bandarawela — A to Z Agro Showcase',
-      'agri_tourism',
-      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
-      'Explore terraced organic farms, eco-tourism lodges, and sustainable irrigation initiatives transforming rural Sri Lankan agriculture.',
-    ]
-  );
-  execute(
-    `INSERT INTO advertisements (id, title, category, video_url, description, status)
-     VALUES (?, ?, ?, ?, ?, 'published')`,
-    [
-      crypto.randomUUID(),
-      'Ceylon Spice Traceability & Farm-to-Market Platform',
-      'business_ad',
-      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4',
-      'Connecting certified spice entrepreneurs in Matale and Kandy directly with hospitality kitchens and global buyers.',
-    ]
-  );
+  await insertRow('advertisements', {
+    id: crypto.randomUUID(),
+    title: 'Sustainable Highland Farming in Bandarawela — A to Z Agro Showcase',
+    category: 'agri_tourism',
+    video_url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+    description: 'Explore terraced organic farms, eco-tourism lodges, and sustainable irrigation initiatives transforming rural Sri Lankan agriculture.',
+    status: 'published',
+  });
+  await insertRow('advertisements', {
+    id: crypto.randomUUID(),
+    title: 'Ceylon Spice Traceability & Farm-to-Market Platform',
+    category: 'business_ad',
+    video_url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4',
+    description: 'Connecting certified spice entrepreneurs in Matale and Kandy directly with hospitality kitchens and global buyers.',
+    status: 'published',
+  });
 
   // Initial notifications for the seeded pending registration & pending comment
-  createNotification({
+  await createNotification({
     recipientRole: 'admin',
     type: 'new_registration',
     title: 'New Registration Pending Review',
@@ -476,7 +446,7 @@ export function seedDatabase() {
     relatedId: 'prof-pending-sample',
   });
 
-  createNotification({
+  await createNotification({
     recipientRole: 'admin',
     type: 'new_comment',
     title: 'New Comment Awaiting Moderation',
@@ -487,7 +457,7 @@ export function seedDatabase() {
   }
 
   // 4. Seed initial farmer products only when products table is empty (and linked profiles exist)
-  const productCount = queryOne(`SELECT COUNT(*) AS count FROM products`)?.count || 0;
+  const productCount = await countRows('products');
   if (productCount === 0) {
     const sampleProducts = [
       {
@@ -568,31 +538,36 @@ export function seedDatabase() {
     ];
 
     for (const pr of sampleProducts) {
-      const profExists = queryOne(`SELECT id FROM profiles WHERE id = ?`, [pr.profile_id]);
+      const profExists = await findOne('profiles', { where: { id: pr.profile_id }, select: 'id' });
       if (!profExists) continue;
-      execute(
-        `INSERT OR IGNORE INTO products (
-          id, profile_id, category_slug, name, description, price, currency, unit,
-          available_quantity, quantity_unit, cultivation_type, contact_order_info, status
-        ) VALUES (?, ?, ?, ?, ?, ?, 'LKR', ?, ?, ?, ?, ?, ?)`,
-        [
-          pr.id,
-          pr.profile_id,
-          pr.category_slug,
-          pr.name,
-          pr.description,
-          pr.price,
-          pr.unit,
-          pr.available_quantity,
-          pr.quantity_unit,
-          pr.cultivation_type,
-          pr.contact_order_info,
-          pr.status,
-        ]
+      await insertRow(
+        'products',
+        {
+          id: pr.id,
+          profile_id: pr.profile_id,
+          category_slug: pr.category_slug,
+          name: pr.name,
+          description: pr.description,
+          price: pr.price,
+          currency: 'LKR',
+          unit: pr.unit,
+          available_quantity: pr.available_quantity,
+          quantity_unit: pr.quantity_unit,
+          cultivation_type: pr.cultivation_type,
+          contact_order_info: pr.contact_order_info,
+          status: pr.status,
+        },
+        { ignoreConflict: true }
       );
-      execute(
-        `INSERT OR IGNORE INTO product_images (id, product_id, image_url, sort_order) VALUES (?, ?, ?, 0)`,
-        [`${pr.id}-img-0`, pr.id, pr.image]
+      await insertRow(
+        'product_images',
+        {
+          id: `${pr.id}-img-0`,
+          product_id: pr.id,
+          image_url: pr.image,
+          sort_order: 0,
+        },
+        { ignoreConflict: true }
       );
     }
   }

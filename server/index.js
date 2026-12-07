@@ -5,7 +5,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import { config, ROOT_DIR } from './config.js';
+import { config, ROOT_DIR, getActiveDbEngine, getActiveStorageEngine } from './config.js';
 import { initSchema } from './db.js';
 import { seedDatabase } from './seed.js';
 import { attachAuth } from './middleware/auth.js';
@@ -15,9 +15,9 @@ import publicRoutes from './routes/public.js';
 import producerRoutes from './routes/producer.js';
 import adminRoutes from './routes/admin.js';
 
-export function createApp() {
-  initSchema();
-  seedDatabase();
+export async function createApp() {
+  await initSchema();
+  await seedDatabase();
 
   const app = express();
   // Trust Render / reverse-proxy X-Forwarded-For headers for accurate rate-limiting & secure cookies
@@ -97,8 +97,10 @@ const isDirectExecution =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isDirectExecution) {
-  const app = createApp();
+  const app = await createApp();
   app.listen(config.port, () => {
-    console.log(`A to Z Agro API & Server listening on http://localhost:${config.port} (${config.nodeEnv})`);
+    console.log(
+      `A to Z Agro API & Server listening on http://localhost:${config.port} (${config.nodeEnv}, db=${getActiveDbEngine()}, storage=${getActiveStorageEngine()})`
+    );
   });
 }

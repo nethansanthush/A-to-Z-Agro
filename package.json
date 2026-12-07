@@ -9,7 +9,11 @@
     "dev:client": "vite",
     "build": "vite build",
     "start": "node server/index.js",
-    "test:api": "node server/tests/api.test.js"
+    "test:api": "node server/tests/api.test.js",
+    "test:supabase": "node --test server/tests/supabase.test.js",
+    "db:test-pg": "node -e \"import('./server/postgres.js').then(async m => { try { console.log(await m.testPostgresConnection()); } finally { await m.closePgPool(); } })\"",
+    "migrate:dry-run": "node server/scripts/migrate-sqlite-to-supabase.js --mode dry-run",
+    "migrate:verify": "node server/scripts/migrate-sqlite-to-supabase.js --mode verify"
   },
   "dependencies": {
     "cookie-parser": "^1.4.7",
@@ -18,6 +22,7 @@
     "helmet": "^8.0.0",
     "lucide-react": "^0.475.0",
     "multer": "^2.0.0",
+    "pg": "^8.23.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.2.0"

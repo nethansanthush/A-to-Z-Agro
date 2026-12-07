@@ -1,39 +1,59 @@
-import { queryAll, queryOne } from '../db.js';
+import { findMany, findOne } from '../db.js';
 
-export function hydrateProfiles(rows) {
+export function computeProfileRatingStats(approvedComments = []) {
+  const statsMap = new Map();
+  for (const c of approvedComments) {
+    let entry = statsMap.get(c.profile_id);
+    if (!entry) {
+      entry = { sum: 0, ratingCount: 0, commentCount: 0 };
+      statsMap.set(c.profile_id, entry);
+    }
+    entry.commentCount += 1;
+    if (c.rating !== null && c.rating !== undefined) {
+      entry.sum += Number(c.rating);
+      entry.ratingCount += 1;
+    }
+  }
+
+  const result = new Map();
+  for (const [profileId, entry] of statsMap.entries()) {
+    result.set(profileId, {
+      avg_rating: entry.ratingCount > 0 ? Math.round((entry.sum / entry.ratingCount) * 10) / 10 : null,
+      rating_count: entry.ratingCount,
+      comment_count: entry.commentCount,
+    });
+  }
+  return result;
+}
+
+export async function hydrateProfiles(rows) {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
-  const placeholders = ids.map(() => '?').join(',');
 
-  const images = queryAll(
-    `SELECT id, profile_id, image_url, sort_order
-     FROM profile_images
-     WHERE profile_id IN (${placeholders})
-     ORDER BY sort_order ASC, created_at ASC`,
-    ids
-  );
+  const [images, approvedComments, categories] = await Promise.all([
+    findMany('profile_images', {
+      select: 'id,profile_id,image_url,sort_order',
+      inFilters: { profile_id: ids },
+      orderBy: [
+        { col: 'sort_order', asc: true },
+        { col: 'created_at', asc: true },
+      ],
+    }),
+    findMany('comments', {
+      select: 'profile_id,rating',
+      where: { status: 'approved' },
+      inFilters: { profile_id: ids },
+    }),
+    findMany('categories', { select: 'slug,name_en,name_si,name_ta' }),
+  ]);
 
-  const ratings = queryAll(
-    `SELECT profile_id,
-            ROUND(AVG(rating), 1) AS avg_rating,
-            COUNT(CASE WHEN rating IS NOT NULL THEN 1 END) AS rating_count,
-            COUNT(*) AS comment_count
-     FROM comments
-     WHERE profile_id IN (${placeholders}) AND status = 'approved'
-     GROUP BY profile_id`,
-    ids
-  );
-
-  const categories = queryAll(`SELECT slug, name_en, name_si, name_ta FROM categories`);
   const catMap = Object.fromEntries(categories.map((c) => [c.slug, c]));
-
   const imageMap = new Map();
   for (const img of images) {
     if (!imageMap.has(img.profile_id)) imageMap.set(img.profile_id, []);
     imageMap.get(img.profile_id).push(img);
   }
-
-  const ratingMap = new Map(ratings.map((r) => [r.profile_id, r]));
+  const ratingMap = computeProfileRatingStats(approvedComments);
 
   return rows.map((row) => {
     const rStats = ratingMap.get(row.id);
@@ -74,8 +94,9 @@ export function hydrateProfiles(rows) {
   });
 }
 
-export function hydrateSingleProfile(id) {
-  const row = queryOne(`SELECT * FROM profiles WHERE id = ?`, [id]);
+export async function hydrateSingleProfile(id) {
+  const row = await findOne('profiles', { where: { id } });
   if (!row) return null;
-  return hydrateProfiles([row])[0];
+  const [hydrated] = await hydrateProfiles([row]);
+  return hydrated || null;
 }

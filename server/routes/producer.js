@@ -1,11 +1,14 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import {
-  queryAll,
-  queryOne,
-  execute,
+  findMany,
+  findOne,
+  insertRow,
+  updateRows,
+  deleteRows,
   withTransaction,
   createNotification,
+  fromJsonCol,
 } from '../db.js';
 import {
   cleanText,
@@ -23,15 +26,21 @@ import {
   userOwnsProfile,
   deleteStoredUploadIfLocal,
 } from '../helpers/productHelpers.js';
-import { uploadProfilePhotos, validateUploadedImages, cleanupFiles } from '../middleware/upload.js';
+import {
+  uploadProfilePhotos,
+  validateUploadedImages,
+  persistUploadedImages,
+  cleanupStoredUrls,
+} from '../middleware/upload.js';
 
 const router = express.Router();
+const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const VALID_ORDER_STATUSES = new Set(['pending', 'accepted', 'processing', 'completed', 'cancelled']);
 const VALID_CULTIVATION_TYPES = new Set(['organic', 'natural', 'conventional']);
 
 // Submit a Profile Edit Request (Requires verified phone OTP token — NEVER overwrites live profile)
 router.post('/profiles/:id/edit-requests', (req, res) => {
-  uploadProfilePhotos(req, res, (uploadErr) => {
+  uploadProfilePhotos(req, res, async (uploadErr) => {
     if (uploadErr) {
       return res.status(400).json({ error: uploadErr.message || 'Image upload failed.' });
     }
@@ -42,22 +51,21 @@ router.post('/profiles/:id/edit-requests', (req, res) => {
       return res.status(400).json({ error: validation.error });
     }
 
+    let uploadedUrls = [];
     try {
-      const profile = queryOne(`SELECT * FROM profiles WHERE id = ?`, [req.params.id]);
+      const profile = await findOne('profiles', { where: { id: req.params.id } });
       if (!profile) {
-        cleanupFiles(files);
         return res.status(404).json({ error: 'Profile not found.' });
       }
 
       const phoneVerificationToken = cleanText(req.body?.phoneVerificationToken || '', 200);
-      const tokenValid = consumeVerificationToken({
+      const tokenValid = await consumeVerificationToken({
         token: phoneVerificationToken,
         expectedPhone: profile.phone,
         purpose: 'profile_edit',
       });
 
       if (!tokenValid) {
-        cleanupFiles(files);
         return res.status(403).json({
           error: 'Phone OTP verification is required before submitting profile changes.',
         });
@@ -88,27 +96,28 @@ router.post('/profiles/:id/edit-requests', (req, res) => {
       const externalLinkRaw = cleanText(req.body?.external_link ?? profile.external_link, 300);
 
       if (!name || !village || !district || !divisionalSecretariat || !description) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Required profile fields cannot be empty.' });
       }
       if (!['farmer', 'entrepreneur', 'organization'].includes(profileType)) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Invalid profile type.' });
       }
       if (!isValidEmail(email)) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Invalid email address.' });
       }
       const linkCheck = sanitizeExternalLink(externalLinkRaw);
       if (!linkCheck.valid) {
-        cleanupFiles(files);
         return res.status(400).json({ error: linkCheck.error });
       }
 
-      const previousImages = queryAll(
-        `SELECT image_url FROM profile_images WHERE profile_id = ? ORDER BY sort_order ASC`,
-        [profile.id]
+      const previousImages = (
+        await findMany('profile_images', {
+          select: 'image_url',
+          where: { profile_id: profile.id },
+          orderBy: [{ col: 'sort_order', asc: true }],
+        })
       ).map((r) => r.image_url);
+
+      uploadedUrls = await persistUploadedImages(validation.items, 'profiles');
 
       const previousSnapshot = {
         profile_type: profile.profile_type,
@@ -145,24 +154,21 @@ router.post('/profiles/:id/edit-requests', (req, res) => {
         description,
         external_link: linkCheck.url,
         external_link_type: linkCheck.type,
-        ...(validation.urls.length > 0 ? { new_images: validation.urls } : {}),
+        ...(uploadedUrls.length > 0 ? { new_images: uploadedUrls } : {}),
       };
 
       const requestId = crypto.randomUUID();
-      withTransaction(() => {
-        execute(
-          `INSERT INTO profile_edit_requests (id, profile_id, requested_changes, previous_snapshot, verified_phone, status)
-           VALUES (?, ?, ?, ?, ?, 'pending')`,
-          [
-            requestId,
-            profile.id,
-            JSON.stringify(requestedChanges),
-            JSON.stringify(previousSnapshot),
-            normalizePhone(profile.phone),
-          ]
-        );
+      await withTransaction(async () => {
+        await insertRow('profile_edit_requests', {
+          id: requestId,
+          profile_id: profile.id,
+          requested_changes: requestedChanges,
+          previous_snapshot: previousSnapshot,
+          verified_phone: normalizePhone(profile.phone),
+          status: 'pending',
+        });
 
-        createNotification({
+        await createNotification({
           recipientRole: 'admin',
           type: 'profile_edit_request',
           title: 'Profile Edit Request Pending Review',
@@ -180,7 +186,7 @@ router.post('/profiles/:id/edit-requests', (req, res) => {
           'Your edit request has been submitted for administrator approval. Your current live profile remains unchanged until approved.',
       });
     } catch (err) {
-      cleanupFiles(files);
+      await cleanupStoredUrls(uploadedUrls);
       console.error('Edit request error:', err);
       res.status(500).json({ error: 'Unable to submit profile edit request.' });
     }
@@ -188,106 +194,139 @@ router.post('/profiles/:id/edit-requests', (req, res) => {
 });
 
 // Producer Portal Dashboard (Authenticated Producer)
-router.get('/producer/dashboard', requireProducerOrAdmin, (req, res) => {
-  const rawProfiles = getOwnedProfilesForUser(req.user);
-  const profiles = hydrateProfiles(rawProfiles);
-  const profileIds = profiles.map((p) => p.id);
+router.get(
+  '/producer/dashboard',
+  requireProducerOrAdmin,
+  asyncHandler(async (req, res) => {
+    const rawProfiles = await getOwnedProfilesForUser(req.user);
+    const profiles = await hydrateProfiles(rawProfiles);
+    const profileIds = profiles.map((p) => p.id);
 
-  if (!profileIds.length) {
-    return res.json({
-      profiles: [],
-      products: [],
-      productEditRequests: [],
-      orders: [],
-      messages: [],
-      editRequests: [],
-      notifications: [],
-      updateHistory: [],
+    if (!profileIds.length) {
+      return res.json({
+        profiles: [],
+        products: [],
+        productEditRequests: [],
+        orders: [],
+        messages: [],
+        editRequests: [],
+        notifications: [],
+        updateHistory: [],
+      });
+    }
+
+    const profMap = new Map(profiles.map((p) => [p.id, p]));
+
+    const [
+      productRows,
+      rawProductEdits,
+      rawOrders,
+      rawMessages,
+      rawEditRequests,
+      notifications,
+      updateHistory,
+    ] = await Promise.all([
+      findMany('products', {
+        inFilters: { profile_id: profileIds },
+        orderBy: [{ col: 'created_at', asc: false }],
+      }),
+      findMany('product_edit_requests', {
+        inFilters: { profile_id: profileIds },
+        orderBy: [{ col: 'created_at', asc: false }],
+      }),
+      findMany('orders', {
+        inFilters: { profile_id: profileIds },
+        orderBy: [{ col: 'created_at', asc: false }],
+      }),
+      findMany('messages', {
+        inFilters: { profile_id: profileIds },
+        orderBy: [{ col: 'created_at', asc: false }],
+      }),
+      findMany('profile_edit_requests', {
+        inFilters: { profile_id: profileIds },
+        orderBy: [{ col: 'created_at', asc: false }],
+      }),
+      findMany('notifications', {
+        where: { recipient_role: 'producer' },
+        inFilters: { recipient_profile_id: profileIds },
+        orderBy: [{ col: 'created_at', asc: false }],
+        limit: 60,
+      }),
+      findMany('profile_update_history', {
+        inFilters: { profile_id: profileIds },
+        orderBy: [{ col: 'created_at', asc: false }],
+        limit: 30,
+      }),
+    ]);
+
+    const productMap = new Map(productRows.map((pr) => [pr.id, pr]));
+    const productEditRequests = rawProductEdits.map((r) => ({
+      ...r,
+      current_product_name: productMap.get(r.product_id)?.name || '',
+      requested_changes: fromJsonCol(r.requested_changes, {}),
+      previous_snapshot: fromJsonCol(r.previous_snapshot, {}),
+    }));
+
+    const orders = rawOrders.map((o) => {
+      const p = profMap.get(o.profile_id);
+      return {
+        ...o,
+        profile_name: p?.name || '',
+        profile_business_name: p?.business_name || '',
+      };
     });
-  }
 
-  const placeholders = profileIds.map(() => '?').join(',');
+    const messages = rawMessages.map((m) => {
+      const p = m.profile_id ? profMap.get(m.profile_id) : null;
+      return {
+        ...m,
+        profile_name: p?.name || '',
+        profile_business_name: p?.business_name || '',
+      };
+    });
 
-  const productRows = queryAll(
-    `SELECT * FROM products WHERE profile_id IN (${placeholders}) ORDER BY created_at DESC`,
-    profileIds
-  );
+    const editRequests = rawEditRequests.map((r) => ({
+      ...r,
+      requested_changes:
+        typeof r.requested_changes === 'string'
+          ? r.requested_changes
+          : JSON.stringify(r.requested_changes || {}),
+      previous_snapshot:
+        typeof r.previous_snapshot === 'string'
+          ? r.previous_snapshot
+          : JSON.stringify(r.previous_snapshot || {}),
+    }));
 
-  const productEditRequests = queryAll(
-    `SELECT r.*, pr.name AS current_product_name
-     FROM product_edit_requests r
-     JOIN products pr ON pr.id = r.product_id
-     WHERE r.profile_id IN (${placeholders})
-     ORDER BY r.created_at DESC`,
-    profileIds
-  ).map((r) => ({
-    ...r,
-    requested_changes: JSON.parse(r.requested_changes),
-    previous_snapshot: JSON.parse(r.previous_snapshot),
-  }));
-
-  const orders = queryAll(
-    `SELECT o.*, p.name AS profile_name, p.business_name AS profile_business_name
-     FROM orders o
-     JOIN profiles p ON p.id = o.profile_id
-     WHERE o.profile_id IN (${placeholders})
-     ORDER BY o.created_at DESC`,
-    profileIds
-  );
-
-  const messages = queryAll(
-    `SELECT m.*, p.name AS profile_name, p.business_name AS profile_business_name
-     FROM messages m
-     LEFT JOIN profiles p ON p.id = m.profile_id
-     WHERE m.profile_id IN (${placeholders})
-     ORDER BY m.created_at DESC`,
-    profileIds
-  );
-
-  const editRequests = queryAll(
-    `SELECT * FROM profile_edit_requests WHERE profile_id IN (${placeholders}) ORDER BY created_at DESC`,
-    profileIds
-  );
-
-  const notifications = queryAll(
-    `SELECT * FROM notifications
-     WHERE recipient_role = 'producer' AND recipient_profile_id IN (${placeholders})
-     ORDER BY created_at DESC LIMIT 60`,
-    profileIds
-  );
-
-  const updateHistory = queryAll(
-    `SELECT * FROM profile_update_history WHERE profile_id IN (${placeholders}) ORDER BY created_at DESC LIMIT 30`,
-    profileIds
-  );
-
-  res.json({
-    profiles,
-    products: hydrateProducts(productRows),
-    productEditRequests,
-    orders,
-    messages,
-    editRequests,
-    notifications,
-    updateHistory,
-  });
-});
+    res.json({
+      profiles,
+      products: await hydrateProducts(productRows),
+      productEditRequests,
+      orders,
+      messages,
+      editRequests,
+      notifications,
+      updateHistory,
+    });
+  })
+);
 
 // Producer "My Products" CRUD (Strictly scoped to the authenticated producer's own approved profile)
-router.get('/producer/products', requireProducerOrAdmin, (req, res) => {
-  const owned = getOwnedProfilesForUser(req.user);
-  if (!owned.length) return res.json([]);
-  const ids = owned.map((p) => p.id);
-  const placeholders = ids.map(() => '?').join(',');
-  const rows = queryAll(
-    `SELECT * FROM products WHERE profile_id IN (${placeholders}) ORDER BY created_at DESC`,
-    ids
-  );
-  res.json(hydrateProducts(rows));
-});
+router.get(
+  '/producer/products',
+  requireProducerOrAdmin,
+  asyncHandler(async (req, res) => {
+    const owned = await getOwnedProfilesForUser(req.user);
+    if (!owned.length) return res.json([]);
+    const rows = await findMany('products', {
+      inFilters: { profile_id: owned.map((p) => p.id) },
+      orderBy: [{ col: 'created_at', asc: false }],
+    });
+    res.json(await hydrateProducts(rows));
+  })
+);
 
 router.post('/producer/products', requireProducerOrAdmin, (req, res) => {
-  uploadProfilePhotos(req, res, (uploadErr) => {
+  uploadProfilePhotos(req, res, async (uploadErr) => {
     if (uploadErr) {
       return res.status(400).json({ error: uploadErr.message || 'Product image upload failed.' });
     }
@@ -297,10 +336,10 @@ router.post('/producer/products', requireProducerOrAdmin, (req, res) => {
       return res.status(400).json({ error: validation.error });
     }
 
+    let uploadedUrls = [];
     try {
-      const owned = getOwnedProfilesForUser(req.user);
+      const owned = await getOwnedProfilesForUser(req.user);
       if (!owned.length) {
-        cleanupFiles(files);
         return res.status(403).json({ error: 'No farmer or business profile is linked to your account.' });
       }
 
@@ -310,11 +349,9 @@ router.post('/producer/products', requireProducerOrAdmin, (req, res) => {
         : owned.find((p) => p.status === 'approved') || owned[0];
 
       if (!targetProfile) {
-        cleanupFiles(files);
         return res.status(403).json({ error: 'Forbidden: You can only add products to your own profile.' });
       }
       if (targetProfile.status !== 'approved') {
-        cleanupFiles(files);
         return res.status(403).json({
           error: 'Your farmer/business profile must be approved by an administrator before adding products.',
         });
@@ -331,67 +368,66 @@ router.post('/producer/products', requireProducerOrAdmin, (req, res) => {
       const contactOrderInfo = cleanText(req.body?.contact_order_info || '', 500);
 
       if (!name || !categorySlug || !description || !unit || !availableQuantity) {
-        cleanupFiles(files);
         return res.status(400).json({
           error: 'Product name, category, description, price unit, and available quantity are required.',
         });
       }
       if (!Number.isFinite(priceNum) || priceNum < 0) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Please provide a valid non-negative price.' });
       }
       if (!VALID_CULTIVATION_TYPES.has(cultivationType)) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Invalid Organic/Natural status.' });
       }
 
-      const categoryExists = queryOne(`SELECT slug FROM categories WHERE slug = ? AND is_active = 1`, [categorySlug]);
+      const categoryExists = await findOne('categories', {
+        where: { slug: categorySlug, is_active: true },
+        select: 'slug',
+      });
       if (!categoryExists) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Please select a valid active category.' });
       }
 
-      const duplicate = queryOne(
-        `SELECT id FROM products WHERE profile_id = ? AND lower(trim(name)) = lower(trim(?)) LIMIT 1`,
-        [targetProfile.id, name]
-      );
-      if (duplicate) {
-        cleanupFiles(files);
+      const existingProducts = await findMany('products', {
+        where: { profile_id: targetProfile.id },
+        select: 'id,name',
+      });
+      const normName = name.trim().toLowerCase();
+      if (existingProducts.some((p) => String(p.name || '').trim().toLowerCase() === normName)) {
         return res.status(409).json({
           error: 'You already have a product with this name. Please edit the existing product instead.',
         });
       }
 
+      uploadedUrls = await persistUploadedImages(validation.items, 'products');
       const productId = crypto.randomUUID();
-      withTransaction(() => {
-        execute(
-          `INSERT INTO products (
-            id, profile_id, category_slug, name, description, price, currency, unit,
-            available_quantity, quantity_unit, cultivation_type, contact_order_info, status
-          ) VALUES (?, ?, ?, ?, ?, ?, 'LKR', ?, ?, ?, ?, ?, 'pending')`,
-          [
-            productId,
-            targetProfile.id,
-            categorySlug,
-            name,
-            description,
-            priceNum,
-            unit,
-            availableQuantity,
-            quantityUnit,
-            cultivationType,
-            contactOrderInfo,
-          ]
-        );
 
-        validation.urls.forEach((imgUrl, idx) => {
-          execute(
-            `INSERT INTO product_images (id, product_id, image_url, sort_order) VALUES (?, ?, ?, ?)`,
-            [crypto.randomUUID(), productId, imgUrl, idx]
-          );
+      await withTransaction(async () => {
+        await insertRow('products', {
+          id: productId,
+          profile_id: targetProfile.id,
+          category_slug: categorySlug,
+          name,
+          description,
+          price: priceNum,
+          currency: 'LKR',
+          unit,
+          available_quantity: availableQuantity,
+          quantity_unit: quantityUnit,
+          cultivation_type: cultivationType,
+          contact_order_info: contactOrderInfo,
+          status: 'pending',
         });
 
-        createNotification({
+        for (let idx = 0; idx < uploadedUrls.length; idx += 1) {
+          await insertRow('product_images', {
+            id: crypto.randomUUID(),
+            product_id: productId,
+            image_url: uploadedUrls[idx],
+            sort_order: idx,
+          });
+        }
+
+        await createNotification({
           recipientRole: 'admin',
           type: 'new_product',
           title: 'New Product Pending Approval',
@@ -403,11 +439,11 @@ router.post('/producer/products', requireProducerOrAdmin, (req, res) => {
 
       res.status(201).json({
         ok: true,
-        product: hydrateSingleProduct(productId),
+        product: await hydrateSingleProduct(productId),
         message: 'Product saved with Pending Approval status. An administrator will review it shortly.',
       });
     } catch (err) {
-      cleanupFiles(files);
+      await cleanupStoredUrls(uploadedUrls);
       console.error('Create product error:', err);
       res.status(500).json({ error: 'Unable to save product.' });
     }
@@ -415,7 +451,7 @@ router.post('/producer/products', requireProducerOrAdmin, (req, res) => {
 });
 
 router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
-  uploadProfilePhotos(req, res, (uploadErr) => {
+  uploadProfilePhotos(req, res, async (uploadErr) => {
     if (uploadErr) {
       return res.status(400).json({ error: uploadErr.message || 'Product image upload failed.' });
     }
@@ -425,16 +461,15 @@ router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
       return res.status(400).json({ error: validation.error });
     }
 
+    let uploadedUrls = [];
     try {
-      const existing = queryOne(`SELECT * FROM products WHERE id = ?`, [req.params.id]);
+      const existing = await findOne('products', { where: { id: req.params.id } });
       if (!existing) {
-        cleanupFiles(files);
         return res.status(404).json({ error: 'Product not found.' });
       }
 
-      const ownerProfile = queryOne(`SELECT * FROM profiles WHERE id = ?`, [existing.profile_id]);
+      const ownerProfile = await findOne('profiles', { where: { id: existing.profile_id } });
       if (!ownerProfile || !userOwnsProfile(req.user, ownerProfile)) {
-        cleanupFiles(files);
         return res.status(403).json({ error: 'Forbidden: You can only edit your own products.' });
       }
 
@@ -458,36 +493,38 @@ router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
       );
 
       if (!name || !categorySlug || !description || !unit || !availableQuantity) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Required product fields cannot be empty.' });
       }
       if (!Number.isFinite(priceNum) || priceNum < 0) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Please provide a valid non-negative price.' });
       }
       if (!VALID_CULTIVATION_TYPES.has(cultivationType)) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Invalid Organic/Natural status.' });
       }
 
-      const categoryExists = queryOne(`SELECT slug FROM categories WHERE slug = ? AND is_active = 1`, [categorySlug]);
+      const categoryExists = await findOne('categories', {
+        where: { slug: categorySlug, is_active: true },
+        select: 'slug',
+      });
       if (!categoryExists) {
-        cleanupFiles(files);
         return res.status(400).json({ error: 'Invalid category.' });
       }
 
-      const duplicate = queryOne(
-        `SELECT id FROM products WHERE profile_id = ? AND lower(trim(name)) = lower(trim(?)) AND id != ? LIMIT 1`,
-        [existing.profile_id, name, existing.id]
-      );
-      if (duplicate) {
-        cleanupFiles(files);
+      const profileProducts = await findMany('products', {
+        where: { profile_id: existing.profile_id },
+        select: 'id,name',
+      });
+      const normName = name.trim().toLowerCase();
+      if (profileProducts.some((p) => p.id !== existing.id && String(p.name || '').trim().toLowerCase() === normName)) {
         return res.status(409).json({ error: 'You already have another product with this name.' });
       }
 
-      const currentImages = queryAll(
-        `SELECT image_url FROM product_images WHERE product_id = ? ORDER BY sort_order ASC`,
-        [existing.id]
+      const currentImages = (
+        await findMany('product_images', {
+          select: 'image_url',
+          where: { product_id: existing.id },
+          orderBy: [{ col: 'sort_order', asc: true }],
+        })
       ).map((i) => i.image_url);
 
       let retainedImages = [];
@@ -505,7 +542,8 @@ router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
         retainedImages = currentImages;
       }
 
-      const combinedImages = [...retainedImages, ...validation.urls].slice(0, 3);
+      uploadedUrls = await persistUploadedImages(validation.items, 'products');
+      const combinedImages = [...retainedImages, ...uploadedUrls].slice(0, 3);
 
       // Non-destructive edit workflow for ALREADY APPROVED products:
       // Keep the currently approved product live while the requested changes await admin approval.
@@ -534,24 +572,21 @@ router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
           cultivation_type: cultivationType,
           contact_order_info: contactOrderInfo,
           images: combinedImages,
-          new_uploaded_urls: validation.urls,
+          new_uploaded_urls: uploadedUrls,
         };
 
         const editRequestId = crypto.randomUUID();
-        withTransaction(() => {
-          execute(
-            `INSERT INTO product_edit_requests (id, product_id, profile_id, requested_changes, previous_snapshot, status)
-             VALUES (?, ?, ?, ?, ?, 'pending')`,
-            [
-              editRequestId,
-              existing.id,
-              existing.profile_id,
-              JSON.stringify(requestedChanges),
-              JSON.stringify(previousSnapshot),
-            ]
-          );
+        await withTransaction(async () => {
+          await insertRow('product_edit_requests', {
+            id: editRequestId,
+            product_id: existing.id,
+            profile_id: existing.profile_id,
+            requested_changes: requestedChanges,
+            previous_snapshot: previousSnapshot,
+            status: 'pending',
+          });
 
-          createNotification({
+          await createNotification({
             recipientRole: 'admin',
             type: 'product_edit_request',
             title: 'Approved Product Edit Pending Review',
@@ -565,43 +600,43 @@ router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
           ok: true,
           editPending: true,
           editRequestId,
-          product: hydrateSingleProduct(existing.id),
+          product: await hydrateSingleProduct(existing.id),
           message:
             'Your product changes have been submitted for administrator approval. Your currently approved version remains live until approved.',
         });
       }
 
       // Direct update for pending or rejected (non-public) products
-      withTransaction(() => {
-        execute(
-          `UPDATE products SET
-            category_slug = ?, name = ?, description = ?, price = ?, unit = ?,
-            available_quantity = ?, quantity_unit = ?, cultivation_type = ?, contact_order_info = ?,
-            status = 'pending', rejection_reason = '', updated_at = datetime('now')
-           WHERE id = ?`,
-          [
-            categorySlug,
+      await withTransaction(async () => {
+        await updateRows('products', {
+          where: { id: existing.id },
+          data: {
+            category_slug: categorySlug,
             name,
             description,
-            priceNum,
+            price: priceNum,
             unit,
-            availableQuantity,
-            quantityUnit,
-            cultivationType,
-            contactOrderInfo,
-            existing.id,
-          ]
-        );
-
-        execute(`DELETE FROM product_images WHERE product_id = ?`, [existing.id]);
-        combinedImages.forEach((imgUrl, idx) => {
-          execute(
-            `INSERT INTO product_images (id, product_id, image_url, sort_order) VALUES (?, ?, ?, ?)`,
-            [crypto.randomUUID(), existing.id, imgUrl, idx]
-          );
+            available_quantity: availableQuantity,
+            quantity_unit: quantityUnit,
+            cultivation_type: cultivationType,
+            contact_order_info: contactOrderInfo,
+            status: 'pending',
+            rejection_reason: '',
+            updated_at: new Date().toISOString(),
+          },
         });
 
-        createNotification({
+        await deleteRows('product_images', { where: { product_id: existing.id } });
+        for (let idx = 0; idx < combinedImages.length; idx += 1) {
+          await insertRow('product_images', {
+            id: crypto.randomUUID(),
+            product_id: existing.id,
+            image_url: combinedImages[idx],
+            sort_order: idx,
+          });
+        }
+
+        await createNotification({
           recipientRole: 'admin',
           type: 'product_updated',
           title: 'Product Update Pending Review',
@@ -613,110 +648,122 @@ router.put('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
 
       for (const oldUrl of currentImages) {
         if (!combinedImages.includes(oldUrl)) {
-          deleteStoredUploadIfLocal(oldUrl);
+          await deleteStoredUploadIfLocal(oldUrl);
         }
       }
 
       res.json({
         ok: true,
         editPending: false,
-        product: hydrateSingleProduct(existing.id),
+        product: await hydrateSingleProduct(existing.id),
         message: 'Product updated and submitted for administrator approval.',
       });
     } catch (err) {
-      cleanupFiles(files);
+      await cleanupStoredUrls(uploadedUrls);
       console.error('Update product error:', err);
       res.status(500).json({ error: 'Unable to update product.' });
     }
   });
 });
 
-router.delete('/producer/products/:id', requireProducerOrAdmin, (req, res) => {
-  const existing = queryOne(`SELECT * FROM products WHERE id = ?`, [req.params.id]);
-  if (!existing) {
-    return res.status(404).json({ error: 'Product not found.' });
-  }
+router.delete(
+  '/producer/products/:id',
+  requireProducerOrAdmin,
+  asyncHandler(async (req, res) => {
+    const existing = await findOne('products', { where: { id: req.params.id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Product not found.' });
+    }
 
-  const ownerProfile = queryOne(`SELECT * FROM profiles WHERE id = ?`, [existing.profile_id]);
-  if (!ownerProfile || !userOwnsProfile(req.user, ownerProfile)) {
-    return res.status(403).json({ error: 'Forbidden: You can only delete your own products.' });
-  }
+    const ownerProfile = await findOne('profiles', { where: { id: existing.profile_id } });
+    if (!ownerProfile || !userOwnsProfile(req.user, ownerProfile)) {
+      return res.status(403).json({ error: 'Forbidden: You can only delete your own products.' });
+    }
 
-  const images = queryAll(`SELECT image_url FROM product_images WHERE product_id = ?`, [existing.id]);
-  execute(`DELETE FROM products WHERE id = ?`, [existing.id]);
-  for (const img of images) {
-    deleteStoredUploadIfLocal(img.image_url);
-  }
-
-  res.json({ ok: true });
-});
-
-router.patch('/producer/orders/:orderId/status', requireProducerOrAdmin, (req, res) => {
-  const nextStatus = cleanText(req.body?.status, 30);
-  if (!VALID_ORDER_STATUSES.has(nextStatus)) {
-    return res.status(400).json({ error: 'Invalid order status.' });
-  }
-
-  const order = queryOne(
-    `SELECT o.*, p.user_id, p.phone, p.name AS profile_name, p.business_name AS profile_business_name
-     FROM orders o
-     JOIN profiles p ON p.id = o.profile_id
-     WHERE o.id = ?`,
-    [req.params.orderId]
-  );
-  if (!order) {
-    return res.status(404).json({ error: 'Order not found.' });
-  }
-
-  const ownerProfile = queryOne(`SELECT * FROM profiles WHERE id = ?`, [order.profile_id]);
-  if (!userOwnsProfile(req.user, ownerProfile)) {
-    return res.status(403).json({ error: 'You are not authorized to update this order.' });
-  }
-
-  withTransaction(() => {
-    execute(`UPDATE orders SET status = ?, updated_at = datetime('now') WHERE id = ?`, [
-      nextStatus,
-      order.id,
-    ]);
-    createNotification({
-      recipientRole: 'admin',
-      type: 'order_status_updated',
-      title: `Order ${order.order_code} → ${nextStatus.toUpperCase()}`,
-      message: `${order.profile_business_name || order.profile_name} updated order ${order.order_code} to ${nextStatus}.`,
-      relatedType: 'order',
-      relatedId: order.id,
+    const images = await findMany('product_images', {
+      select: 'image_url',
+      where: { product_id: existing.id },
     });
-  });
+    await deleteRows('products', { where: { id: existing.id } });
+    for (const img of images) {
+      await deleteStoredUploadIfLocal(img.image_url);
+    }
 
-  res.json({ ok: true, status: nextStatus });
-});
+    res.json({ ok: true });
+  })
+);
 
-router.patch('/producer/messages/:id/read', requireProducerOrAdmin, (req, res) => {
-  const msg = queryOne(
-    `SELECT m.*, p.user_id, p.phone FROM messages m LEFT JOIN profiles p ON p.id = m.profile_id WHERE m.id = ?`,
-    [req.params.id]
-  );
-  if (!msg) return res.status(404).json({ error: 'Message not found.' });
+router.patch(
+  '/producer/orders/:orderId/status',
+  requireProducerOrAdmin,
+  asyncHandler(async (req, res) => {
+    const nextStatus = cleanText(req.body?.status, 30);
+    if (!VALID_ORDER_STATUSES.has(nextStatus)) {
+      return res.status(400).json({ error: 'Invalid order status.' });
+    }
 
-  const ownerProfile = msg.profile_id ? queryOne(`SELECT * FROM profiles WHERE id = ?`, [msg.profile_id]) : null;
-  if (!userOwnsProfile(req.user, ownerProfile) && req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Unauthorized.' });
-  }
+    const order = await findOne('orders', { where: { id: req.params.orderId } });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found.' });
+    }
 
-  execute(`UPDATE messages SET status = 'read' WHERE id = ?`, [msg.id]);
-  res.json({ ok: true });
-});
+    const ownerProfile = await findOne('profiles', { where: { id: order.profile_id } });
+    if (!userOwnsProfile(req.user, ownerProfile)) {
+      return res.status(403).json({ error: 'You are not authorized to update this order.' });
+    }
 
-router.post('/producer/notifications/read-all', requireProducerOrAdmin, (req, res) => {
-  const profiles = getOwnedProfilesForUser(req.user);
-  if (profiles.length) {
-    const placeholders = profiles.map(() => '?').join(',');
-    execute(
-      `UPDATE notifications SET is_read = 1 WHERE recipient_role = 'producer' AND recipient_profile_id IN (${placeholders})`,
-      profiles.map((p) => p.id)
-    );
-  }
-  res.json({ ok: true });
-});
+    await withTransaction(async () => {
+      await updateRows('orders', {
+        where: { id: order.id },
+        data: { status: nextStatus, updated_at: new Date().toISOString() },
+      });
+      await createNotification({
+        recipientRole: 'admin',
+        type: 'order_status_updated',
+        title: `Order ${order.order_code} → ${nextStatus.toUpperCase()}`,
+        message: `${ownerProfile?.business_name || ownerProfile?.name || ''} updated order ${order.order_code} to ${nextStatus}.`,
+        relatedType: 'order',
+        relatedId: order.id,
+      });
+    });
+
+    res.json({ ok: true, status: nextStatus });
+  })
+);
+
+router.patch(
+  '/producer/messages/:id/read',
+  requireProducerOrAdmin,
+  asyncHandler(async (req, res) => {
+    const msg = await findOne('messages', { where: { id: req.params.id } });
+    if (!msg) return res.status(404).json({ error: 'Message not found.' });
+
+    const ownerProfile = msg.profile_id
+      ? await findOne('profiles', { where: { id: msg.profile_id } })
+      : null;
+    if (!userOwnsProfile(req.user, ownerProfile) && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Unauthorized.' });
+    }
+
+    await updateRows('messages', { where: { id: msg.id }, data: { status: 'read' } });
+    res.json({ ok: true });
+  })
+);
+
+router.post(
+  '/producer/notifications/read-all',
+  requireProducerOrAdmin,
+  asyncHandler(async (req, res) => {
+    const profiles = await getOwnedProfilesForUser(req.user);
+    if (profiles.length) {
+      await updateRows('notifications', {
+        where: { recipient_role: 'producer' },
+        inFilters: { recipient_profile_id: profiles.map((p) => p.id) },
+        data: { is_read: true },
+      });
+    }
+    res.json({ ok: true });
+  })
+);
 
 export default router;

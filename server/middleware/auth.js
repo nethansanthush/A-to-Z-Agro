@@ -1,19 +1,21 @@
 import crypto from 'node:crypto';
 import { config } from '../config.js';
-import { queryOne, execute } from '../db.js';
+import { findOne, insertRow, deleteRows, parseDbTimestampMs } from '../db.js';
 import { generateToken, hashToken } from '../security.js';
 
 export const SESSION_COOKIE_NAME = 'atoz_session';
 const SESSION_TTL_DAYS = 7;
 
-export function createSession(userId) {
+export async function createSession(userId) {
   const rawToken = generateToken(32);
   const id = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  execute(
-    `INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)`,
-    [id, userId, hashToken(rawToken), expiresAt]
-  );
+  await insertRow('sessions', {
+    id,
+    user_id: userId,
+    token_hash: hashToken(rawToken),
+    expires_at: expiresAt,
+  });
   return { rawToken, expiresAt };
 }
 
@@ -36,35 +38,41 @@ export function clearSessionCookie(res) {
   });
 }
 
-export function attachAuth(req, _res, next) {
+export async function attachAuth(req, _res, next) {
   req.user = null;
-  const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
-  if (!rawToken) return next();
+  try {
+    const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
+    if (!rawToken) return next();
 
-  const row = queryOne(
-    `SELECT s.id AS session_id, s.expires_at, u.id, u.name, u.email, u.phone, u.role, u.is_active, u.phone_verified
-     FROM sessions s
-     JOIN users u ON u.id = s.user_id
-     WHERE s.token_hash = ?`,
-    [hashToken(rawToken)]
-  );
+    const session = await findOne('sessions', {
+      where: { token_hash: hashToken(rawToken) },
+      select: 'id,user_id,expires_at',
+    });
+    if (!session) return next();
 
-  if (!row) return next();
-  if (new Date(row.expires_at).getTime() < Date.now() || !row.is_active) {
-    execute(`DELETE FROM sessions WHERE id = ?`, [row.session_id]);
+    const user = await findOne('users', {
+      where: { id: session.user_id },
+      select: 'id,name,email,phone,role,is_active,phone_verified',
+    });
+
+    if (!user || parseDbTimestampMs(session.expires_at) < Date.now() || !user.is_active) {
+      await deleteRows('sessions', { where: { id: session.id } });
+      return next();
+    }
+
+    req.user = {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      role: user.role,
+      phoneVerified: Boolean(user.phone_verified),
+      sessionId: session.id,
+    };
     return next();
+  } catch (err) {
+    return next(err);
   }
-
-  req.user = {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    phone: row.phone,
-    role: row.role,
-    phoneVerified: Boolean(row.phone_verified),
-    sessionId: row.session_id,
-  };
-  next();
 }
 
 export function requireAuth(req, res, next) {
