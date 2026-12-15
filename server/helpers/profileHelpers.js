@@ -1,4 +1,5 @@
 import { findMany, findOne } from '../db.js';
+import { getProvinceForDistrict } from '../data/sriLankaLocations.js';
 
 export function computeProfileRatingStats(approvedComments = []) {
   const statsMap = new Map();
@@ -71,7 +72,9 @@ export async function hydrateProfiles(rows) {
       is_agri_tourism: Boolean(row.is_agri_tourism),
       agri_tourism_services: row.agri_tourism_services,
       village: row.village,
+      town: row.village,
       district: row.district,
+      province: getProvinceForDistrict(row.district),
       divisional_secretariat: row.divisional_secretariat,
       phone: row.phone,
       email: row.email,

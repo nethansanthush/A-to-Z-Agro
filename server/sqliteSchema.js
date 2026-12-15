@@ -261,6 +261,19 @@ export function initSqliteSchema(db) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_product_edit_requests_status ON product_edit_requests(status, product_id);
+
+    CREATE TABLE IF NOT EXISTS location_towns (
+      id TEXT PRIMARY KEY,
+      province TEXT NOT NULL,
+      district TEXT NOT NULL,
+      ds_division TEXT NOT NULL,
+      town_name TEXT NOT NULL,
+      is_verified INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_location_towns_ds ON location_towns(district, ds_division);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_location_towns_unique ON location_towns(district, ds_division, lower(trim(town_name)));
   `);
 
   const catCols = db.prepare(`PRAGMA table_info(categories)`).all().map((c) => c.name);

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Sprout, Search, RotateCcw, Package } from 'lucide-react';
+import { Sprout, Search, RotateCcw, Package, MapPin } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { apiRequest } from '../lib/api';
 import type { ProductItem, Profile } from '../types';
@@ -8,12 +8,19 @@ import { ProductCard } from '../components/ProductCard';
 import { ProfileCard } from '../components/ProfileCard';
 
 export function ProductsCategoriesPage() {
-  const { lang, t, categories, districts } = useApp();
+  const { lang, t, categories, provinces, districtsByProvince, dsByDistrict, townsByDs } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedSlug, setSelectedSlug] = useState(searchParams.get('category') || '');
   const [q, setQ] = useState('');
   const [cultivation, setCultivation] = useState('');
+  const [province, setProvince] = useState('');
   const [district, setDistrict] = useState('');
+  const [ds, setDs] = useState('');
+  const [town, setTown] = useState('');
+
+  const availableDistricts = province ? districtsByProvince[province] || [] : [];
+  const availableDsDivisions = district ? dsByDistrict[district] || [] : [];
+  const availableTowns = district && ds ? townsByDs[`${district}::${ds}`] || townsByDs[ds] || [] : [];
 
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -24,12 +31,18 @@ export function ProductsCategoriesPage() {
     if (selectedSlug) prodParams.set('category', selectedSlug);
     if (q.trim()) prodParams.set('q', q.trim());
     if (cultivation) prodParams.set('cultivation', cultivation);
+    if (province) prodParams.set('province', province);
     if (district) prodParams.set('district', district);
+    if (ds) prodParams.set('ds', ds);
+    if (town) prodParams.set('town', town);
 
     const profParams = new URLSearchParams();
     if (selectedSlug) profParams.set('category', selectedSlug);
     if (q.trim()) profParams.set('q', q.trim());
+    if (province) profParams.set('province', province);
     if (district) profParams.set('district', district);
+    if (ds) profParams.set('ds', ds);
+    if (town) profParams.set('town', town);
 
     setLoading(true);
     Promise.all([
@@ -45,7 +58,25 @@ export function ProductsCategoriesPage() {
         setProfiles([]);
       })
       .finally(() => setLoading(false));
-  }, [selectedSlug, q, cultivation, district]);
+  }, [selectedSlug, q, cultivation, province, district, ds, town]);
+
+  function handleProvinceChange(nextProvince: string) {
+    setProvince(nextProvince);
+    setDistrict('');
+    setDs('');
+    setTown('');
+  }
+
+  function handleDistrictChange(nextDistrict: string) {
+    setDistrict(nextDistrict);
+    setDs('');
+    setTown('');
+  }
+
+  function handleDsChange(nextDs: string) {
+    setDs(nextDs);
+    setTown('');
+  }
 
   function selectCategory(slug: string) {
     setSelectedSlug(slug);
@@ -56,7 +87,10 @@ export function ProductsCategoriesPage() {
   function clearFilters() {
     setQ('');
     setCultivation('');
+    setProvince('');
     setDistrict('');
+    setDs('');
+    setTown('');
     selectCategory('');
   }
 
@@ -102,47 +136,183 @@ export function ProductsCategoriesPage() {
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-white rounded-2xl border border-[#dce6dc] p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-center">
-        <div className="relative">
-          <Search className="w-4 h-4 text-[#6d8074] absolute left-3 top-2.5" />
-          <input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search products or farmers..."
-            className="w-full rounded-xl border border-[#cfdcd0] pl-9 pr-3 py-2 text-sm"
-          />
+      <div className="bg-white rounded-2xl border border-[#dce6dc] p-4 space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+          <div className="relative min-w-0">
+            <Search className="w-4 h-4 text-[#6d8074] absolute left-3 top-2.5" />
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search products or farmers..."
+              className="w-full rounded-xl border border-[#cfdcd0] pl-9 pr-3 py-2 text-sm"
+            />
+          </div>
+          <select
+            value={cultivation}
+            onChange={(e) => setCultivation(e.target.value)}
+            className="w-full min-w-0 rounded-xl border border-[#cfdcd0] px-3 py-2 text-sm bg-white"
+          >
+            <option value="">All Cultivation Types</option>
+            <option value="organic">Organic Only</option>
+            <option value="natural">Natural Only</option>
+            <option value="conventional">Standard</option>
+          </select>
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#eef4ef] text-[#143d27] text-sm font-semibold hover:bg-[#e1ebe2]"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>{t.directory.clearFilters}</span>
+          </button>
         </div>
-        <select
-          value={cultivation}
-          onChange={(e) => setCultivation(e.target.value)}
-          className="rounded-xl border border-[#cfdcd0] px-3 py-2 text-sm bg-white"
-        >
-          <option value="">All Cultivation Types</option>
-          <option value="organic">Organic Only</option>
-          <option value="natural">Natural Only</option>
-          <option value="conventional">Standard</option>
-        </select>
-        <select
-          value={district}
-          onChange={(e) => setDistrict(e.target.value)}
-          className="rounded-xl border border-[#cfdcd0] px-3 py-2 text-sm bg-white"
-        >
-          <option value="">All Districts</option>
-          {districts.map((d) => (
-            <option key={d} value={d}>
-              {d}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          onClick={clearFilters}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#eef4ef] text-[#143d27] text-sm font-semibold hover:bg-[#e1ebe2]"
-        >
-          <RotateCcw className="w-4 h-4" />
-          <span>{t.directory.clearFilters}</span>
-        </button>
+
+        {/* Dependent Sri Lanka Location Hierarchy: Country -> Province -> District -> DS Division -> Town */}
+        <div className="pt-3 border-t border-[#e7efe7] space-y-2.5">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#314a3b]">
+            <MapPin className="w-3.5 h-3.5 text-[#c6a34f]" />
+            <span>{t.directory.countryValue}</span>
+            <span aria-hidden="true">→</span>
+            <span>{t.directory.provinceLabel}</span>
+            <span aria-hidden="true">→</span>
+            <span>{t.directory.districtLabel}</span>
+            <span aria-hidden="true">→</span>
+            <span>{t.directory.dsLabel}</span>
+            <span aria-hidden="true">→</span>
+            <span>{t.directory.townLabel}</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="min-w-0">
+              <label htmlFor="loc-country" className="block text-[11px] font-semibold text-[#55695c] mb-1">
+                {t.directory.countryLabel}
+              </label>
+              <select
+                id="loc-country"
+                value="Sri Lanka"
+                disabled
+                aria-label={t.directory.countryLabel}
+                className="w-full rounded-xl border border-[#dce6dc] bg-[#f4f7f4] px-3 py-2 text-sm font-medium text-[#143d27] cursor-default"
+              >
+                <option value="Sri Lanka">{t.directory.countryValue}</option>
+              </select>
+            </div>
+
+            <div className="min-w-0">
+              <label htmlFor="loc-province" className="block text-[11px] font-semibold text-[#55695c] mb-1">
+                {t.directory.provinceLabel}
+              </label>
+              <select
+                id="loc-province"
+                value={province}
+                onChange={(e) => handleProvinceChange(e.target.value)}
+                aria-label={t.directory.provinceLabel}
+                className={`w-full rounded-xl border px-3 py-2 text-sm bg-white ${
+                  province ? 'border-[#c6a34f] font-medium text-[#0f2e1d]' : 'border-[#cfdcd0]'
+                }`}
+              >
+                <option value="">{t.directory.allProvinces}</option>
+                {provinces.map((p) => (
+                  <option key={p.name_en} value={p.name_en}>
+                    {lang === 'si' ? p.name_si : lang === 'ta' ? p.name_ta : p.name_en}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="min-w-0">
+              <label htmlFor="loc-district" className="block text-[11px] font-semibold text-[#55695c] mb-1">
+                {t.directory.districtLabel}
+              </label>
+              <select
+                id="loc-district"
+                value={district}
+                disabled={!province}
+                onChange={(e) => handleDistrictChange(e.target.value)}
+                aria-label={t.directory.districtLabel}
+                className={`w-full rounded-xl border px-3 py-2 text-sm ${
+                  !province
+                    ? 'border-[#e4ece4] bg-[#f8faf8] text-[#7c8e82] cursor-not-allowed'
+                    : district
+                    ? 'border-[#c6a34f] bg-white font-medium text-[#0f2e1d]'
+                    : 'border-[#cfdcd0] bg-white'
+                }`}
+              >
+                <option value="">
+                  {province ? t.directory.allDistricts : t.directory.selectProvinceFirst}
+                </option>
+                {availableDistricts.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="min-w-0">
+              <label htmlFor="loc-ds" className="block text-[11px] font-semibold text-[#55695c] mb-1">
+                {t.directory.dsLabel}
+              </label>
+              <select
+                id="loc-ds"
+                value={ds}
+                disabled={!district}
+                onChange={(e) => handleDsChange(e.target.value)}
+                aria-label={t.directory.dsLabel}
+                className={`w-full rounded-xl border px-3 py-2 text-sm ${
+                  !district
+                    ? 'border-[#e4ece4] bg-[#f8faf8] text-[#7c8e82] cursor-not-allowed'
+                    : ds
+                    ? 'border-[#c6a34f] bg-white font-medium text-[#0f2e1d]'
+                    : 'border-[#cfdcd0] bg-white'
+                }`}
+              >
+                <option value="">
+                  {district ? t.directory.allDsDivisions : t.directory.selectDistrictFirst}
+                </option>
+                {availableDsDivisions.map((dsItem) => (
+                  <option key={dsItem} value={dsItem}>
+                    {dsItem}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="min-w-0">
+              <label htmlFor="loc-town" className="block text-[11px] font-semibold text-[#55695c] mb-1">
+                {t.directory.townLabel}
+              </label>
+              <select
+                id="loc-town"
+                value={town}
+                disabled={!ds || availableTowns.length === 0}
+                onChange={(e) => setTown(e.target.value)}
+                aria-label={t.directory.townLabel}
+                className={`w-full rounded-xl border px-3 py-2 text-sm ${
+                  !ds || availableTowns.length === 0
+                    ? 'border-[#e4ece4] bg-[#f8faf8] text-[#7c8e82] cursor-not-allowed'
+                    : town
+                    ? 'border-[#c6a34f] bg-white font-medium text-[#0f2e1d]'
+                    : 'border-[#cfdcd0] bg-white'
+                }`}
+              >
+                <option value="">
+                  {!ds
+                    ? t.directory.selectDsFirst
+                    : availableTowns.length === 0
+                    ? t.directory.noTownsYet
+                    : t.directory.allTowns}
+                </option>
+                {availableTowns.map((townItem) => (
+                  <option key={townItem} value={townItem}>
+                    {townItem}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
       </div>
 
       {loading ? (

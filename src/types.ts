@@ -6,6 +6,13 @@ export type OrderStatus = 'pending' | 'accepted' | 'processing' | 'completed' | 
 export type ProductStatus = 'pending' | 'approved' | 'rejected' | 'hidden';
 export type CultivationType = 'organic' | 'natural' | 'conventional';
 
+export interface ProvinceItem {
+  name_en: string;
+  name_si: string;
+  name_ta: string;
+  districts: string[];
+}
+
 export interface ProductImage {
   id: string;
   product_id: string;
@@ -38,8 +45,10 @@ export interface ProductItem {
   images: ProductImage[];
   profile_name?: string;
   profile_business_name?: string;
+  profile_province?: string;
   profile_district?: string;
   profile_ds?: string;
+  profile_town?: string;
   profile_type?: ProfileType;
   profile_phone?: string;
   profile_status?: ProfileStatus;
@@ -84,8 +93,10 @@ export interface Profile {
   is_agri_tourism: boolean;
   agri_tourism_services: string;
   village: string;
+  province?: string;
   district: string;
   divisional_secretariat: string;
+  town?: string;
   phone: string;
   email: string;
   description: string;

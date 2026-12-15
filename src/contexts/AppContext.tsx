@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { apiRequest } from '../lib/api';
 import { getTranslation } from '../i18n/translations';
-import type { AuthUser, Category, Language } from '../types';
+import type { AuthUser, Category, Language, ProvinceItem } from '../types';
 
 interface AppContextValue {
   lang: Language;
@@ -14,8 +14,12 @@ interface AppContextValue {
   logout: () => Promise<void>;
   categories: Category[];
   refreshCategories: () => Promise<void>;
+  provinces: ProvinceItem[];
   districts: string[];
+  districtsByProvince: Record<string, string[]>;
+  provinceByDistrict: Record<string, string>;
   dsByDistrict: Record<string, string[]>;
+  townsByDs: Record<string, string[]>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -29,8 +33,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [userProfiles, setUserProfiles] = useState<AppContextValue['userProfiles']>([]);
   const [authLoading, setAuthLoading] = useState(true);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [provinces, setProvinces] = useState<ProvinceItem[]>([]);
   const [districts, setDistricts] = useState<string[]>([]);
+  const [districtsByProvince, setDistrictsByProvince] = useState<Record<string, string[]>>({});
+  const [provinceByDistrict, setProvinceByDistrict] = useState<Record<string, string>>({});
   const [dsByDistrict, setDsByDistrict] = useState<Record<string, string[]>>({});
+  const [townsByDs, setTownsByDs] = useState<Record<string, string[]>>({});
 
   const setLang = useCallback((l: Language) => {
     setLangState(l);
@@ -76,10 +84,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     refreshAuth();
     refreshCategories();
-    apiRequest<{ districts: string[]; divisionalSecretariatsByDistrict: Record<string, string[]> }>('/api/locations')
+    apiRequest<{
+      provinces?: ProvinceItem[];
+      districts: string[];
+      districtsByProvince?: Record<string, string[]>;
+      provinceByDistrict?: Record<string, string>;
+      divisionalSecretariatsByDistrict: Record<string, string[]>;
+      townsByDs?: Record<string, string[]>;
+    }>('/api/locations')
       .then((loc) => {
-        setDistricts(loc.districts);
-        setDsByDistrict(loc.divisionalSecretariatsByDistrict);
+        setProvinces(loc.provinces || []);
+        setDistricts(loc.districts || []);
+        setDistrictsByProvince(loc.districtsByProvince || {});
+        setProvinceByDistrict(loc.provinceByDistrict || {});
+        setDsByDistrict(loc.divisionalSecretariatsByDistrict || {});
+        setTownsByDs(loc.townsByDs || {});
       })
       .catch(() => {});
   }, [refreshAuth, refreshCategories]);
@@ -97,8 +116,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         logout,
         categories,
         refreshCategories,
+        provinces,
         districts,
+        districtsByProvince,
+        provinceByDistrict,
         dsByDistrict,
+        townsByDs,
       }}
     >
       {children}

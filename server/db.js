@@ -16,6 +16,7 @@ const BOOLEAN_COLUMNS = {
   profiles: new Set(['is_agri_tourism', 'featured', 'phone_verified']),
   comments: new Set(['is_verified_order']),
   notifications: new Set(['is_read']),
+  location_towns: new Set(['is_verified']),
 };
 
 const JSON_COLUMNS = {

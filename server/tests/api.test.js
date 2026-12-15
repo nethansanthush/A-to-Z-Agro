@@ -789,6 +789,84 @@ test('14. Registration OTP returns devOtpPreview in testing mode and hides it wh
   }
 });
 
+test('Sri Lanka 2024 Census dependent location hierarchy (9 Provinces, 25 Districts, 340 DS Divisions) and filtering', async () => {
+  const locRes = await fetch(`${baseUrl}/api/locations`);
+  assert.equal(locRes.status, 200);
+  const loc = await locRes.json();
+
+  assert.equal(loc.provinces.length, 9);
+  assert.equal(loc.districts.length, 25);
+  assert.equal(loc.dsCount, 340);
+
+  let countedDs = 0;
+  for (const dist of loc.districts) {
+    assert.ok(loc.provinceByDistrict[dist], `District ${dist} must map to a province`);
+    const dsList = loc.divisionalSecretariatsByDistrict[dist] || [];
+    assert.ok(dsList.length > 0, `District ${dist} must have DS divisions`);
+    assert.equal(new Set(dsList.map((d) => d.toLowerCase())).size, dsList.length, `Duplicate DS in ${dist}`);
+    countedDs += dsList.length;
+  }
+  assert.equal(countedDs, 340);
+  assert.ok(loc.townsByDs?.['Badulla::Bandarawela']?.includes('Kinigama'));
+
+  // 1) Province-only filtering
+  const uvaProdRes = await fetch(`${baseUrl}/api/products?province=${encodeURIComponent('Uva Province')}`);
+  assert.equal(uvaProdRes.status, 200);
+  const uvaProducts = await uvaProdRes.json();
+  assert.ok(uvaProducts.length >= 1);
+  assert.ok(uvaProducts.every((p) => p.profile_province === 'Uva Province'));
+
+  // 2) Province + District filtering
+  const badullaRes = await fetch(
+    `${baseUrl}/api/profiles?province=${encodeURIComponent('Uva Province')}&district=Badulla`
+  );
+  assert.equal(badullaRes.status, 200);
+  const badullaProfiles = await badullaRes.json();
+  assert.ok(badullaProfiles.some((p) => p.id === 'prof-uwa-highland'));
+  assert.ok(badullaProfiles.every((p) => p.district === 'Badulla'));
+
+  // 3) Canonical 2024 DS Division alias matching (Kotmale East -> Kothmale, Gangawata Korale -> Kandy Four Gravets)
+  const kotmaleRes = await fetch(
+    `${baseUrl}/api/profiles?province=${encodeURIComponent('Central Province')}&district=${encodeURIComponent('Nuwara Eliya')}&ds=${encodeURIComponent('Kotmale East')}`
+  );
+  assert.equal(kotmaleRes.status, 200);
+  const kotmaleProfiles = await kotmaleRes.json();
+  assert.ok(kotmaleProfiles.some((p) => p.id === 'prof-nuwaraeliya-tea'));
+
+  const gangawataRes = await fetch(
+    `${baseUrl}/api/profiles?province=${encodeURIComponent('Central Province')}&district=Kandy&ds=${encodeURIComponent('Gangawata Korale')}`
+  );
+  assert.equal(gangawataRes.status, 200);
+  const gangawataProfiles = await gangawataRes.json();
+  assert.ok(gangawataProfiles.some((p) => p.id === 'prof-kandy-coffee'));
+
+  // 4) Full hierarchy: Province -> District -> DS Division -> Town on products
+  const kinigamaRes = await fetch(
+    `${baseUrl}/api/products?province=${encodeURIComponent('Uva Province')}&district=Badulla&ds=Bandarawela&town=Kinigama`
+  );
+  assert.equal(kinigamaRes.status, 200);
+  const kinigamaProducts = await kinigamaRes.json();
+  assert.ok(kinigamaProducts.length >= 1);
+  assert.ok(kinigamaProducts.every((p) => p.profile_district === 'Badulla' && p.profile_town === 'Kinigama'));
+
+  // 5) Reject mismatched hierarchy combinations
+  const badCombo1 = await fetch(
+    `${baseUrl}/api/products?province=${encodeURIComponent('Western Province')}&district=Kandy`
+  );
+  assert.equal(badCombo1.status, 200);
+  assert.deepEqual(await badCombo1.json(), []);
+
+  const badCombo2 = await fetch(`${baseUrl}/api/products?district=Colombo&ds=Elpitiya`);
+  assert.equal(badCombo2.status, 200);
+  assert.deepEqual(await badCombo2.json(), []);
+
+  const badCombo3 = await fetch(
+    `${baseUrl}/api/profiles?province=${encodeURIComponent('Central Province')}&district=Matale&ds=Bandarawela&town=Kinigama`
+  );
+  assert.equal(badCombo3.status, 200);
+  assert.deepEqual(await badCombo3.json(), []);
+});
+
 test.after(() => {
   server.close();
   try {

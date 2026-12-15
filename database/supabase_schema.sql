@@ -289,6 +289,20 @@ CREATE TABLE IF NOT EXISTS product_edit_requests (
 
 CREATE INDEX IF NOT EXISTS idx_product_edit_requests_status ON product_edit_requests(status, product_id);
 
+-- 19. EXPANDABLE RECOGNIZED TOWNS / LOCALITIES (Optional additive lookup)
+CREATE TABLE IF NOT EXISTS location_towns (
+  id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  province TEXT NOT NULL,
+  district TEXT NOT NULL,
+  ds_division TEXT NOT NULL,
+  town_name TEXT NOT NULL,
+  is_verified BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_location_towns_ds ON location_towns(district, ds_division);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_location_towns_unique ON location_towns(district, ds_division, lower(btrim(town_name)));
+
 -- ============================================================================
 -- ROW LEVEL SECURITY POLICIES (Locks Supabase Data API anon access safely)
 -- Express backend uses server-side DATABASE_URL over TLS.
@@ -311,6 +325,10 @@ ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product_images ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product_edit_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE location_towns ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public reads verified towns" ON location_towns;
+CREATE POLICY "Public reads verified towns" ON location_towns FOR SELECT USING (is_verified = TRUE);
 
 DROP POLICY IF EXISTS "Public reads active categories" ON categories;
 CREATE POLICY "Public reads active categories" ON categories FOR SELECT USING (is_active = TRUE);

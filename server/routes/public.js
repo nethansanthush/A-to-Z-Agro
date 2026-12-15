@@ -19,13 +19,24 @@ import {
 import { hydrateProfiles, hydrateSingleProfile } from '../helpers/profileHelpers.js';
 import { hydrateProducts, hydrateSingleProduct } from '../helpers/productHelpers.js';
 import {
+  filterProfilesByLocationHierarchy,
+  buildTownsByDsLookup,
+} from '../helpers/locationFilter.js';
+import {
   uploadProfilePhotos,
   validateUploadedImages,
   persistUploadedImages,
   cleanupStoredUrls,
 } from '../middleware/upload.js';
 import { consumeVerificationToken } from '../otpService.js';
-import { SRI_LANKA_DISTRICTS, DIVISIONAL_SECRETARIATS_BY_DISTRICT } from '../data/sriLankaLocations.js';
+import {
+  SRI_LANKA_PROVINCES,
+  SRI_LANKA_DISTRICTS,
+  DISTRICTS_BY_PROVINCE,
+  PROVINCE_BY_DISTRICT,
+  DIVISIONAL_SECRETARIATS_BY_DISTRICT,
+  TOTAL_DS_DIVISIONS_COUNT,
+} from '../data/sriLankaLocations.js';
 
 const router = express.Router();
 const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -48,12 +59,38 @@ router.get(
   })
 );
 
-router.get('/locations', (_req, res) => {
-  res.json({
-    districts: SRI_LANKA_DISTRICTS,
-    divisionalSecretariatsByDistrict: DIVISIONAL_SECRETARIATS_BY_DISTRICT,
-  });
-});
+router.get(
+  '/locations',
+  asyncHandler(async (_req, res) => {
+    const approvedProfiles = await findMany('profiles', {
+      where: { status: 'approved' },
+      select: 'district,divisional_secretariat,village',
+    });
+
+    let extraTownRows = [];
+    try {
+      extraTownRows = await findMany('location_towns', {
+        where: { is_verified: true },
+        select: 'district,ds_division,town_name,is_verified',
+      });
+    } catch {
+      // Optional table may not yet exist on remote DB before migration SQL runs
+      extraTownRows = [];
+    }
+
+    const townsByDs = buildTownsByDsLookup(approvedProfiles, extraTownRows);
+
+    res.json({
+      provinces: SRI_LANKA_PROVINCES,
+      districts: SRI_LANKA_DISTRICTS,
+      districtsByProvince: DISTRICTS_BY_PROVINCE,
+      provinceByDistrict: PROVINCE_BY_DISTRICT,
+      divisionalSecretariatsByDistrict: DIVISIONAL_SECRETARIATS_BY_DISTRICT,
+      townsByDs,
+      dsCount: TOTAL_DS_DIVISIONS_COUNT,
+    });
+  })
+);
 
 // Public Directory: strictly ONLY approved profiles
 router.get(
@@ -62,8 +99,10 @@ router.get(
     const q = cleanText(req.query.q || '', 120).toLowerCase();
     const category = cleanText(req.query.category || '', 80);
     const type = cleanText(req.query.type || '', 30);
+    const province = cleanText(req.query.province || '', 80);
     const district = cleanText(req.query.district || '', 80);
-    const ds = cleanText(req.query.ds || '', 80).toLowerCase();
+    const ds = cleanText(req.query.ds || '', 120);
+    const town = cleanText(req.query.town || '', 120);
     const product = cleanText(req.query.product || '', 80).toLowerCase();
     const service = cleanText(req.query.service || '', 80).toLowerCase();
     const agriTourism = req.query.agriTourism === 'true' || req.query.agriTourism === '1';
@@ -92,9 +131,6 @@ router.get(
     }
     if (district) {
       whereLowerEq.district = district;
-    }
-    if (ds) {
-      whereIlike.divisional_secretariat = ds;
     }
     if (product) {
       whereIlike.products = product;
@@ -127,6 +163,7 @@ router.get(
       });
     }
 
+    const hasHierarchyFilter = Boolean(province || ds || town);
     const rows = await findMany('profiles', {
       where,
       whereLowerEq,
@@ -137,10 +174,14 @@ router.get(
         { col: 'featured', asc: false },
         { col: 'created_at', asc: false },
       ],
-      limit,
-      offset,
+      limit: hasHierarchyFilter ? 500 : limit,
+      offset: hasHierarchyFilter ? 0 : offset,
     });
-    res.json(await hydrateProfiles(rows));
+
+    const filteredRows = hasHierarchyFilter
+      ? filterProfilesByLocationHierarchy(rows, { province, district, ds, town }).slice(offset, offset + limit)
+      : rows;
+    res.json(await hydrateProfiles(filteredRows));
   })
 );
 
@@ -759,15 +800,24 @@ router.get(
     const category = cleanText(req.query.category || '', 80);
     const q = cleanText(req.query.q || '', 120).toLowerCase();
     const cultivation = cleanText(req.query.cultivation || '', 30);
+    const province = cleanText(req.query.province || '', 80);
     const district = cleanText(req.query.district || '', 80);
+    const ds = cleanText(req.query.ds || '', 120);
+    const town = cleanText(req.query.town || '', 120);
     const profileId = cleanText(req.query.profileId || '', 80);
 
     const profWhere = { status: 'approved' };
     if (profileId) profWhere.id = profileId;
-    const approvedProfiles = await findMany('profiles', {
+    const rawApprovedProfiles = await findMany('profiles', {
       where: profWhere,
       whereLowerEq: district ? { district } : {},
-      select: 'id,name,business_name,district',
+      select: 'id,name,business_name,district,divisional_secretariat,village',
+    });
+    const approvedProfiles = filterProfilesByLocationHierarchy(rawApprovedProfiles, {
+      province,
+      district,
+      ds,
+      town,
     });
     if (!approvedProfiles.length) {
       return res.json([]);

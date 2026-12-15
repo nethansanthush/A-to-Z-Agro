@@ -2,6 +2,7 @@ import { findMany, findOne } from '../db.js';
 import { normalizePhone } from '../security.js';
 import { computeProfileRatingStats } from './profileHelpers.js';
 import { deleteStoredImage } from '../middleware/upload.js';
+import { getProvinceForDistrict, getCanonicalDsDivision } from '../data/sriLankaLocations.js';
 
 export async function hydrateProducts(rows) {
   if (!rows.length) return [];
@@ -19,7 +20,7 @@ export async function hydrateProducts(rows) {
     }),
     findMany('categories', { select: 'slug,name_en,name_si,name_ta' }),
     findMany('profiles', {
-      select: 'id,name,business_name,district,divisional_secretariat,profile_type,phone,status',
+      select: 'id,name,business_name,district,divisional_secretariat,village,profile_type,phone,status',
       inFilters: { id: profileIds },
     }),
     findMany('comments', {
@@ -78,8 +79,10 @@ export async function hydrateProducts(rows) {
       images: imageMap.get(row.id) || [],
       profile_name: prof?.name || '',
       profile_business_name: prof?.business_name || '',
+      profile_province: getProvinceForDistrict(prof?.district),
       profile_district: prof?.district || '',
-      profile_ds: prof?.divisional_secretariat || '',
+      profile_ds: getCanonicalDsDivision(prof?.district, prof?.divisional_secretariat) || prof?.divisional_secretariat || '',
+      profile_town: prof?.village || '',
       profile_type: prof?.profile_type || 'farmer',
       profile_phone: prof?.phone || '',
       profile_status: prof?.status || 'pending',

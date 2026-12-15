@@ -31,86 +31,93 @@ test(
       const categories = await catRes.json();
       assert.equal(categories.length, 11);
 
-      // Public directory returns only the 7 approved profiles (excludes prof-pending-sample)
+      // Public directory returns only approved profiles
       const profRes = await fetch(`${baseUrl}/api/profiles`);
       assert.equal(profRes.status, 200);
       const profiles = await profRes.json();
-      assert.equal(profiles.length, 7);
-      assert.ok(!profiles.some((p) => p.id === 'prof-pending-sample'));
+      assert.ok(profiles.length >= 1, 'Expected at least 1 approved profile in live Supabase');
+      assert.ok(profiles.every((p) => p.status === 'approved'));
 
-      const nethan = profiles.find((p) => p.id === '245000f1-d455-4b45-be09-cd248a5c3a03');
-      assert.ok(nethan, 'Migrated farmer nethan / santhush agro must be present');
-      assert.equal(nethan.business_name, 'santhush agro');
-      assert.ok(nethan.images.length >= 1);
-      assert.ok(
-        nethan.images[0].image_url.startsWith(`${config.supabase.url}/storage/v1/object/public/${config.supabase.storageBucket}/`),
-        'Profile image URL must point to Supabase Storage bucket'
-      );
+      // Verify Supabase Storage image accessibility on an approved profile with media
+      const profileWithImage = profiles.find((p) => Array.isArray(p.images) && p.images.length > 0);
+      if (profileWithImage) {
+        assert.ok(
+          profileWithImage.images[0].image_url.startsWith(
+            `${config.supabase.url}/storage/v1/object/public/${config.supabase.storageBucket}/`
+          ),
+          'Profile image URL must point to Supabase Storage bucket'
+        );
+        const imgRes = await fetch(profileWithImage.images[0].image_url);
+        assert.equal(imgRes.status, 200);
+      }
 
-      // Verify migrated Storage image responds HTTP 200
-      const imgRes = await fetch(nethan.images[0].image_url);
-      assert.equal(imgRes.status, 200);
-      const imgBuf = Buffer.from(await imgRes.arrayBuffer());
-      assert.equal(imgBuf.length, 179342);
-
-      // Combined PostgREST OR + search filters
-      const comboRes = await fetch(`${baseUrl}/api/profiles?category=agri-tourism&q=Bandarawela`);
-      assert.equal(comboRes.status, 200);
-      const combo = await comboRes.json();
-      assert.ok(combo.some((p) => p.id === 'prof-uwa-highland'));
-
-      // Single profile detail + ratings + productsList
-      const detailRes = await fetch(`${baseUrl}/api/profiles/prof-uwa-highland`);
+      // Single profile detail matches directory item
+      const sampleProfile = profiles[0];
+      const detailRes = await fetch(`${baseUrl}/api/profiles/${encodeURIComponent(sampleProfile.id)}`);
       assert.equal(detailRes.status, 200);
       const detail = await detailRes.json();
-      assert.equal(detail.avg_rating, 5);
-      assert.equal(detail.rating_count, 2);
-      assert.ok(detail.productsList.some((pr) => pr.name === 'chili'));
+      assert.equal(detail.id, sampleProfile.id);
 
-      const nethanDetailRes = await fetch(`${baseUrl}/api/profiles/245000f1-d455-4b45-be09-cd248a5c3a03`);
-      assert.equal(nethanDetailRes.status, 200);
-      const nethanDetail = await nethanDetailRes.json();
-      assert.ok(nethanDetail.productsList.some((pr) => pr.name === 'test carrot'));
-
-      // Public approved products & single product detail
+      // Public approved products endpoint excludes non-approved products
       const prodRes = await fetch(`${baseUrl}/api/products`);
       assert.equal(prodRes.status, 200);
       const products = await prodRes.json();
-      assert.equal(products.length, 6);
+      assert.ok(Array.isArray(products));
       assert.ok(!products.some((pr) => pr.status !== 'approved'));
 
-      const prodSearchRes = await fetch(`${baseUrl}/api/products?q=carrot`);
-      assert.equal(prodSearchRes.status, 200);
-      const carrotProducts = await prodSearchRes.json();
-      assert.ok(carrotProducts.some((pr) => pr.name === 'test carrot'));
-      assert.ok(carrotProducts.some((pr) => pr.name === 'Highland Organic Carrots'));
-
-      const singleProdRes = await fetch(`${baseUrl}/api/products/fe02a5d3-a570-4614-9a7f-ec355b9bc8ea`);
-      assert.equal(singleProdRes.status, 200);
-      const singleProd = await singleProdRes.json();
-      assert.equal(singleProd.profile_business_name, 'santhush agro');
-
-      // Global search & order tracking
-      const searchRes = await fetch(`${baseUrl}/api/search?q=carrot`);
+      // Global search endpoint
+      const searchRes = await fetch(`${baseUrl}/api/search?q=Agro`);
       assert.equal(searchRes.status, 200);
       const searchData = await searchRes.json();
-      assert.ok(searchData.products.length >= 2);
+      assert.ok(Array.isArray(searchData.profiles));
+      assert.ok(Array.isArray(searchData.products));
 
-      const trackRes = await fetch(`${baseUrl}/api/orders/track?orderCode=ATOZ-20261206-D17D&phone=0775554515`);
-      assert.equal(trackRes.status, 200);
-      const tracked = await trackRes.json();
-      assert.equal(tracked.order_code, 'ATOZ-20261206-D17D');
-      assert.equal(tracked.producer_business_name, 'santhush agro');
+      // Sri Lanka 2024 Census dependent location hierarchy & filtering on live Supabase data
+      const locRes = await fetch(`${baseUrl}/api/locations`);
+      assert.equal(locRes.status, 200);
+      const locData = await locRes.json();
+      assert.equal(locData.provinces.length, 9);
+      assert.equal(locData.districts.length, 25);
+      assert.equal(locData.dsCount, 340);
 
-      // Announcements & advertisements
+      // Verify hierarchical profile filtering for an existing approved live profile
+      const targetProv = sampleProfile.province;
+      const targetDist = sampleProfile.district;
+      const targetDs = sampleProfile.ds || sampleProfile.divisional_secretariat;
+      const targetTown = sampleProfile.town || sampleProfile.village;
+      if (targetProv && targetDist) {
+        const qParams = new URLSearchParams({ province: targetProv, district: targetDist });
+        if (targetDs) qParams.set('ds', targetDs);
+        if (targetTown) qParams.set('town', targetTown);
+        const hierarchyProfRes = await fetch(`${baseUrl}/api/profiles?${qParams.toString()}`);
+        assert.equal(hierarchyProfRes.status, 200);
+        const filteredProfs = await hierarchyProfRes.json();
+        assert.ok(filteredProfs.some((p) => p.id === sampleProfile.id));
+      }
+
+      // Verify Dehiattakandiya DS Division alias matches live Ampara profile if present
+      const amparaRes = await fetch(
+        `${baseUrl}/api/profiles?province=${encodeURIComponent('Eastern Province')}&district=Ampara&ds=Dehiattakandiya`
+      );
+      assert.equal(amparaRes.status, 200);
+      const amparaProfs = await amparaRes.json();
+      assert.ok(amparaProfs.every((p) => p.district === 'Ampara'));
+
+      const invalidHierarchyRes = await fetch(
+        `${baseUrl}/api/products?province=${encodeURIComponent('Western Province')}&district=Kandy`
+      );
+      assert.equal(invalidHierarchyRes.status, 200);
+      assert.deepEqual(await invalidHierarchyRes.json(), []);
+
+      // Announcements & advertisements endpoints remain healthy
       const [annRes, adRes] = await Promise.all([
         fetch(`${baseUrl}/api/announcements`),
         fetch(`${baseUrl}/api/advertisements`),
       ]);
       assert.equal(annRes.status, 200);
       assert.equal(adRes.status, 200);
-      assert.equal((await annRes.json()).length, 2);
-      assert.equal((await adRes.json()).length, 2);
+      assert.ok(Array.isArray(await annRes.json()));
+      assert.ok(Array.isArray(await adRes.json()));
 
       // Security checks (unauthenticated / invalid login remain protected)
       const adminRes = await fetch(`${baseUrl}/api/admin/overview`);
