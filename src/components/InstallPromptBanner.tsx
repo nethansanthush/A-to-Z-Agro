@@ -55,8 +55,8 @@ export function InstallPromptBanner() {
     });
   }, []);
 
-  // Keep admin workspace uncluttered and suppress if installed or dismissed
-  if (standalone || dismissed || pathname.startsWith('/admin')) {
+  // Keep admin workspace & dedicated /install page uncluttered and suppress if installed or dismissed
+  if (standalone || dismissed || pathname.startsWith('/admin') || pathname === '/install') {
     return null;
   }
 

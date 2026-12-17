@@ -19,6 +19,7 @@ import { SearchPage } from './pages/SearchPage';
 import { ProducerPortalPage } from './pages/ProducerPortalPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import { InstallPage } from './pages/InstallPage';
 
 export default function App() {
   return (
@@ -42,6 +43,7 @@ export default function App() {
               <Route path="/inquiries" element={<InquiriesOrdersPage />} />
               <Route path="/search" element={<SearchPage />} />
               <Route path="/portal" element={<ProducerPortalPage />} />
+              <Route path="/install" element={<InstallPage />} />
               <Route path="/admin/login" element={<AdminLoginPage />} />
               <Route path="/admin" element={<AdminDashboardPage />} />
             </Routes>

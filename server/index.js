@@ -76,6 +76,43 @@ export async function createApp() {
   const distDir = path.join(ROOT_DIR, 'dist');
   if (fs.existsSync(distDir)) {
     app.use(express.static(distDir));
+
+    // Provide static Open Graph & title metadata specifically for social/messaging previews of /install
+    app.get('/install', (req, res) => {
+      const indexPath = path.join(distDir, 'index.html');
+      try {
+        const html = fs.readFileSync(indexPath, 'utf8');
+        const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+          .split(',')[0]
+          .trim()
+          .toLowerCase();
+        const proto = rawProto === 'http' ? 'http' : 'https';
+        const host = String(req.get('host') || '').replace(/[^a-zA-Z0-9.:-]/g, '');
+        const origin = host ? `${proto}://${host}` : '';
+        const ogUrl = origin ? `${origin}/install` : '/install';
+        const ogImage = origin ? `${origin}/assets/logo.jpg` : '/assets/logo.jpg';
+        const installMeta = [
+          `<meta property="og:type" content="website" />`,
+          `<meta property="og:site_name" content="A to Z Agro" />`,
+          `<meta property="og:title" content="A to Z Agro — Install App" />`,
+          `<meta property="og:description" content="Install A to Z Agro on your device for quick and easy access." />`,
+          `<meta property="og:url" content="${ogUrl}" />`,
+          `<meta property="og:image" content="${ogImage}" />`,
+          `<meta name="twitter:card" content="summary" />`,
+          `<meta name="twitter:title" content="A to Z Agro — Install App" />`,
+          `<meta name="twitter:description" content="Install A to Z Agro on your device for quick and easy access." />`,
+          `<meta name="twitter:image" content="${ogImage}" />`,
+        ].join('\n    ');
+
+        const customizedHtml = html
+          .replace(/<title>.*?<\/title>/i, '<title>A to Z Agro — Install App</title>')
+          .replace('</head>', `    ${installMeta}\n  </head>`);
+        return res.type('html').send(customizedHtml);
+      } catch {
+        return res.sendFile(indexPath);
+      }
+    });
+
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/')) {
         return next();
