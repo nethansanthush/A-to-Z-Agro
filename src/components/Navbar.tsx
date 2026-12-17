@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import { Menu, X, Globe, ShieldCheck, UserCheck, PlusCircle } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { InstallAppButton } from './InstallAppButton';
 
 export function Navbar() {
   const { lang, setLang, t, user } = useApp();
@@ -79,6 +80,7 @@ export function Navbar() {
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
               <span>{user?.role === 'admin' ? t.nav.dashboard : t.nav.admin}</span>
             </Link>
+            <InstallAppButton variant="utility" />
           </div>
         </div>
       </div>
@@ -161,6 +163,7 @@ export function Navbar() {
             >
               {t.nav.register}
             </Link>
+            <InstallAppButton variant="drawer" onInstalled={() => setMobileOpen(false)} />
             <div className="grid grid-cols-2 gap-2">
               <Link
                 to="/portal"
