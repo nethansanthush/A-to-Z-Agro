@@ -2,6 +2,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AppProvider } from './contexts/AppContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
+import { InstallPromptBanner } from './components/InstallPromptBanner';
 import { HomePage } from './pages/HomePage';
 import { AboutPage } from './pages/AboutPage';
 import { DirectoryPage } from './pages/DirectoryPage';
@@ -46,6 +47,7 @@ export default function App() {
             </Routes>
           </main>
           <Footer />
+          <InstallPromptBanner />
         </div>
       </BrowserRouter>
     </AppProvider>
