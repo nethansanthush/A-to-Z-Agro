@@ -1,7 +1,7 @@
 // A to Z Agro — Safe, Versioned Service Worker
 // Strictly leaves APIs, Supabase requests, auth, uploads, and HTML navigations untouched.
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const STATIC_CACHE = `atoz-agro-static-${CACHE_VERSION}`;
 
 const SAFE_BRAND_ASSETS = [
