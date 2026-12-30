@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Phone, MapPin, User, CheckCircle2, AlertCircle, Send } from 'lucide-react';
+import { Phone, Mail, MapPin, User, CheckCircle2, AlertCircle, Send } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { apiRequest } from '../lib/api';
 
@@ -63,6 +63,19 @@ export function ContactPage() {
                 <p className="text-xs text-[#9cb4a6]">{t.contact.phoneLabel}</p>
                 <a href="tel:0775554515" className="font-semibold text-base hover:text-[#d4b56a]">
                   {t.contact.phoneValue}
+                </a>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-3">
+              <Mail className="w-5 h-5 text-[#c6a34f] shrink-0 mt-0.5" />
+              <div>
+                <p className="text-xs text-[#9cb4a6]">{t.contact.emailLabel}</p>
+                <a
+                  href={`mailto:${t.contact.emailValue}`}
+                  className="font-semibold text-base hover:text-[#d4b56a] break-all"
+                >
+                  {t.contact.emailValue}
                 </a>
               </div>
             </div>

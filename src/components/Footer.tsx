@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Phone, MapPin, Globe, ShieldCheck } from 'lucide-react';
+import { Phone, Mail, MapPin, Globe, ShieldCheck } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 
 export function Footer() {
@@ -137,6 +137,12 @@ export function Footer() {
             <Phone className="w-4 h-4 text-[#c6a34f] shrink-0" />
             <a href="tel:0775554515" className="hover:text-white">
               0775554515
+            </a>
+          </p>
+          <p className="text-sm flex items-center gap-2 text-[#a8beb0]">
+            <Mail className="w-4 h-4 text-[#c6a34f] shrink-0" />
+            <a href={`mailto:${t.contact.emailValue}`} className="hover:text-white break-all">
+              {t.contact.emailValue}
             </a>
           </p>
           <p className="text-sm flex items-start gap-2 text-[#a8beb0]">

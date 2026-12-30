@@ -6,6 +6,7 @@ import {
   ShieldCheck,
   MapPin,
   Phone,
+  Mail,
   Users,
   CheckCircle2,
 } from 'lucide-react';
@@ -84,6 +85,15 @@ export function OurCompanyPage() {
                   <Phone className="w-4 h-4 text-[#c6a34f] shrink-0" />
                   <a href="tel:0775554515" className="hover:text-[#c6a34f] transition">
                     {t.contact.phoneValue}
+                  </a>
+                </p>
+                <p className="flex items-center gap-2.5">
+                  <Mail className="w-4 h-4 text-[#c6a34f] shrink-0" />
+                  <a
+                    href={`mailto:${t.contact.emailValue}`}
+                    className="hover:text-[#c6a34f] transition break-all"
+                  >
+                    {t.contact.emailValue}
                   </a>
                 </p>
               </div>

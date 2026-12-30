@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import {
   Users,
   Phone,
+  Mail,
   MapPin,
   ArrowRight,
   UserCheck,
@@ -123,6 +124,15 @@ export function TeamPage() {
                   <Phone className="w-4 h-4 text-[#c6a34f] shrink-0" />
                   <a href="tel:0775554515" className="font-semibold text-[#143d27] hover:text-[#8a6d28]">
                     {t.contact.phoneValue}
+                  </a>
+                </p>
+                <p className="flex items-center gap-2.5">
+                  <Mail className="w-4 h-4 text-[#c6a34f] shrink-0" />
+                  <a
+                    href={`mailto:${t.contact.emailValue}`}
+                    className="font-semibold text-[#143d27] hover:text-[#8a6d28] break-all"
+                  >
+                    {t.contact.emailValue}
                   </a>
                 </p>
               </div>
