@@ -37,8 +37,33 @@ export function Footer() {
               </Link>
             </li>
             <li>
-              <Link to="/about" className="hover:text-white transition">
-                {t.nav.about}
+              <Link to="/company" className="hover:text-white transition">
+                {t.nav.company}
+              </Link>
+            </li>
+            <li>
+              <Link to="/team" className="hover:text-white transition">
+                {t.nav.team}
+              </Link>
+            </li>
+            <li>
+              <Link to="/mission-vision" className="hover:text-white transition">
+                {t.nav.missionVision}
+              </Link>
+            </li>
+            <li>
+              <Link to="/categories" className="hover:text-white transition">
+                {t.nav.categories}
+              </Link>
+            </li>
+            <li>
+              <Link to="/services" className="hover:text-white transition">
+                {t.nav.services}
+              </Link>
+            </li>
+            <li>
+              <Link to="/gallery" className="hover:text-white transition">
+                {t.nav.gallery}
               </Link>
             </li>
             <li>

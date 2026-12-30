@@ -20,6 +20,7 @@ import { apiRequest } from '../lib/api';
 import type { Advertisement, Announcement, Profile } from '../types';
 import { ProfileCard } from '../components/ProfileCard';
 import { VideoEmbed } from '../components/VideoEmbed';
+import { PageSeo } from '../components/PageSeo';
 
 export function HomePage() {
   const { lang, t, categories } = useApp();
@@ -55,6 +56,11 @@ export function HomePage() {
 
   return (
     <div className="space-y-16 pb-16">
+      <PageSeo
+        title="A to Z Agro | Creating a Sustainable Agriculture World"
+        description={t.hero.description}
+        canonicalPath="/"
+      />
       {/* HERO SECTION */}
       <section className="relative min-h-[540px] lg:min-h-[600px] flex items-center overflow-hidden bg-[#0b1f14]">
         <img
