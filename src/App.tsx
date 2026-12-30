@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppProvider } from './contexts/AppContext';
 import { Navbar } from './components/Navbar';
@@ -28,19 +28,67 @@ import { AdminLoginPage } from './pages/AdminLoginPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { InstallPage } from './pages/InstallPage';
 
+const EXIT_DURATION_MS = 160;
+const ENTER_DURATION_MS = 240;
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 function AppRoutesShell() {
   const location = useLocation();
+  const [displayLocation, setDisplayLocation] = useState(location);
+  const [transitionStage, setTransitionStage] = useState<'idle' | 'entering' | 'exiting'>(() =>
+    prefersReducedMotion() ? 'idle' : 'entering'
+  );
+
+  useEffect(() => {
+    if (location.pathname === displayLocation.pathname) {
+      if (location.search !== displayLocation.search || location.hash !== displayLocation.hash) {
+        setDisplayLocation(location);
+      }
+      return;
+    }
+
+    if (prefersReducedMotion()) {
+      setDisplayLocation(location);
+      setTransitionStage('idle');
+      return;
+    }
+
+    setTransitionStage('exiting');
+    const exitTimer = window.setTimeout(() => {
+      setDisplayLocation(location);
+      setTransitionStage('entering');
+    }, EXIT_DURATION_MS);
+
+    return () => window.clearTimeout(exitTimer);
+  }, [location, displayLocation.pathname, displayLocation.search, displayLocation.hash]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [location.pathname]);
+  }, [displayLocation.pathname]);
+
+  useEffect(() => {
+    if (transitionStage !== 'entering' || prefersReducedMotion()) return;
+    const enterTimer = window.setTimeout(() => setTransitionStage('idle'), ENTER_DURATION_MS);
+    return () => window.clearTimeout(enterTimer);
+  }, [transitionStage, displayLocation.pathname]);
+
+  const stageClass =
+    transitionStage === 'exiting'
+      ? 'animate-page-exit'
+      : transitionStage === 'entering'
+      ? 'animate-page-enter'
+      : '';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f7f9f7] text-[#111814]">
       <Navbar />
-      <main className="flex-1">
-        <div key={location.pathname} className="animate-page-enter">
-          <Routes>
+      <main className="flex-1 bg-[#f7f9f7] overflow-x-clip">
+        <div key={displayLocation.pathname} className={stageClass}>
+          <Routes location={displayLocation}>
             <Route path="/" element={<HomePage />} />
             <Route path="/about" element={<AboutPage />} />
             <Route path="/company" element={<OurCompanyPage />} />
